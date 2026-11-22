@@ -96,6 +96,7 @@ export async function startupMigrate(pool: Pool): Promise<void> {
       metadata          JSONB,
       email_verified    BOOLEAN DEFAULT false,
       preferred_currency TEXT DEFAULT 'USD',
+      is_public         BOOLEAN NOT NULL DEFAULT false,
       created_at        TIMESTAMPTZ DEFAULT NOW(),
       updated_at        TIMESTAMPTZ DEFAULT NOW()
     )
@@ -104,6 +105,7 @@ export async function startupMigrate(pool: Pool): Promise<void> {
   for (const col of [
     `ALTER TABLE profiles ADD COLUMN IF NOT EXISTS email_verified BOOLEAN DEFAULT false`,
     `ALTER TABLE profiles ADD COLUMN IF NOT EXISTS preferred_currency TEXT DEFAULT 'USD'`,
+    `ALTER TABLE profiles ADD COLUMN IF NOT EXISTS is_public BOOLEAN NOT NULL DEFAULT false`,
   ]) {
     await run("profiles-cols", col);
   }
@@ -1138,8 +1140,17 @@ export async function startupMigrate(pool: Pool): Promise<void> {
       decimals     INTEGER DEFAULT 8,
       provider     TEXT DEFAULT 'internal',
       active       BOOLEAN DEFAULT true,
-      last_updated TIMESTAMPTZ DEFAULT NOW()
+      last_updated TIMESTAMPTZ DEFAULT NOW(),
+      source_updated_at TIMESTAMPTZ,
+      last_refresh_attempted_at TIMESTAMPTZ,
+      refresh_error TEXT
     )
+  `);
+
+  await run("oracle-feed-live-source-columns", `
+    ALTER TABLE oracle_feeds ADD COLUMN IF NOT EXISTS source_updated_at TIMESTAMPTZ;
+    ALTER TABLE oracle_feeds ADD COLUMN IF NOT EXISTS last_refresh_attempted_at TIMESTAMPTZ;
+    ALTER TABLE oracle_feeds ADD COLUMN IF NOT EXISTS refresh_error TEXT
   `);
 
   await run("oracle_submissions", `

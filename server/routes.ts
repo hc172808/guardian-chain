@@ -10,9 +10,14 @@ import { withCache, getCacheStats, clearCache, invalidate } from "./queryCache";
 import { encryptSeed, decryptSeed } from "./walletCrypto";
 import { getVapidPublicKey, sendPushToUser, broadcastPush } from "./webpush";
 import { pool as pgPool } from "./db";
-import { RESERVED_WALLETS, TOTAL_GENESIS_SUPPLY, isReservedAddress } from "./reservedWallets";
+import {
+  getConfiguredReservedWallets,
+  getReservedWalletConfiguration,
+  isReservedAddress,
+  TOTAL_GENESIS_SUPPLY,
+} from "./reservedWallets";
 import { normalizeNodeRpcUrl, readGenesisSnapshotFromRpc } from "./genesisStatus";
-import { blockIp, unblockIp, clearAllBlockedIps, getBlockedIpList, getFirewallStatus, refreshSecuritySettings, listIpBans, addIpBan, removeIpBan, getClientIp, getHoneypotRedirectUrl, invalidateHoneypotCache, getLockoutSettings, invalidateLockoutSettingsCache, listActiveLockouts, clearLockout, DEFAULT_LOCKOUT_DURATIONS_SEC } from "./security";
+import { blockIp, unblockIp, clearAllBlockedIps, getBlockedIpList, getFirewallStatus, refreshSecuritySettings, setApplicationFirewallEnabled, setIpBlockEnforcement, listIpBans, addIpBan, removeIpBan, getClientIp, getHoneypotRedirectUrl, invalidateHoneypotCache, getLockoutSettings, invalidateLockoutSettingsCache, listActiveLockouts, clearLockout, DEFAULT_LOCKOUT_DURATIONS_SEC } from "./security";
 import { sendTelegramAlert, sendTelegramMessage, testTelegramConnection } from "./telegram";
 import { discordNodeDown, discordLargeBridgeTransfer, discordNewGovernanceProposal } from "./discord";
 import { sendBuyRequestStatusEmail, sendCashoutStatusEmail, sendGovernanceNotificationEmail, sendBridgeCompletionEmail } from "./email";
@@ -24,7 +29,10 @@ import fs from "fs";
 import os from "os";
 import bcrypt from "bcryptjs";
 import { broadcastActivity, issueWsToken } from "./activityFeed";
-import { broadcastTransfer, pollForConfirmation, checkRpcHealth, getChainBalance, testEndpoints } from "./chainRpc";
+import { broadcastTransfer, pollForConfirmation, checkRpcHealth, getChainBalance, testEndpoints, getConfiguredGydsRpcEndpoints } from "./chainRpc";
+import { buildRpcEndpointList, checkRpcEndpoint } from "./infrastructureHealth";
+import { hasAdminRole, hasFounderRole, normalizeRoleNames } from "./roles";
+import { DEFAULT_FAIL2BAN_JAILS } from "./fail2banPresets";
 import {
   getTokenDeploymentReadiness,
   verifyGrc20Deployment,
@@ -32,8 +40,8 @@ import {
 import {
   normalizeOracleDecimals,
   normalizeOracleFeedId,
-  normalizeOracleValue,
 } from "./oracleFeedValidation";
+import { getOracleFeedHealth, refreshOracleFeeds } from "./oraclePriceFeeds";
 import { makeTokenRegistrationProofMessage } from "../shared/tokenDeploymentProof";
 import { generateTreasuryWallet, hasTreasuryKey, getTreasuryAddress, getTreasuryBalance, sendTreasuryTransfer } from "./treasury";
 import {
@@ -53,21 +61,6 @@ import {
   syncRemoteWireGuardPeers,
   testRemoteWireGuard,
 } from "./wireguard";
-// ── GitHub Webhook store (in-memory, max 100 events) ─────────────────────────
-interface GithubWebhookEvent {
-  id: string;
-  event: string;
-  repo: string;
-  pusher?: string;
-  branch?: string;
-  commitCount?: number;
-  headCommit?: string;
-  timestamp: string;
-  verified: boolean;
-}
-const githubWebhookEvents: GithubWebhookEvent[] = [];
-const githubPendingRecheck = new Set<string>(); // repos that need a NodeRepoSync recheck
-
 const STAKING_YEAR_SECONDS = 365.25 * 24 * 60 * 60;
 
 function getStakingPoolAddress(): string {
@@ -324,7 +317,13 @@ function getStablecoinFeeAddress(): string {
   if (configured && !isWalletAddress(configured)) {
     throw new Error("STABLECOIN_FEE_ADDRESS must be a valid wallet address.");
   }
-  return (configured || RESERVED_WALLETS.find((wallet) => wallet.key === "developmentFund")!.address).toLowerCase();
+  const developmentFund = getReservedWalletConfiguration().wallets
+    .find((wallet) => wallet.key === "developmentFund")?.address;
+  const address = configured || developmentFund;
+  if (!address || !isWalletAddress(address)) {
+    throw new Error("Configure STABLECOIN_FEE_ADDRESS or GYDS_TREASURY_DEVELOPMENT_FUND_ADDRESS on the server.");
+  }
+  return address.toLowerCase();
 }
 
 // 20 req / 15 min — matches auth.ts authLimiter
@@ -335,6 +334,41 @@ const faucetLimiter = rateLimit({ windowMs: 60 * 60_000, max: 5, standardHeaders
 const apiLimiter = rateLimit({ windowMs: 60_000, max: 100, standardHeaders: true, legacyHeaders: false, message: { error: "Rate limit exceeded. Please slow down." } });
 // RPC relay: 60 req / min per IP (protect the /rpc proxy endpoint)
 const rpcLimiter = rateLimit({ windowMs: 60_000, max: 60, standardHeaders: true, legacyHeaders: false, skip: (req) => { const ip = req.ip ?? ''; return ip === '127.0.0.1' || ip === '::1' || ip === '::ffff:127.0.0.1'; }, message: { error: "RPC rate limit exceeded." } });
+
+type RpcEndpointIdentity = { chainId: bigint | null; reachable: boolean; checkedAt: number };
+const rpcEndpointIdentityCache = new Map<string, RpcEndpointIdentity>();
+async function getRpcEndpointIdentity(url: string): Promise<RpcEndpointIdentity> {
+  const now = Date.now();
+  const cached = rpcEndpointIdentityCache.get(url);
+  const cacheTtl = cached?.reachable ? 30_000 : 5_000;
+  if (cached && now - cached.checkedAt < cacheTtl) return cached;
+
+  let identity: RpcEndpointIdentity = { chainId: null, reachable: false, checkedAt: now };
+  try {
+    const response = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ jsonrpc: "2.0", method: "eth_chainId", params: [], id: 1 }),
+      signal: AbortSignal.timeout(4_000),
+    });
+    if (response.ok) {
+      identity = { chainId: null, reachable: true, checkedAt: now };
+      const data: any = await response.json();
+      if (typeof data?.result === "string") {
+        try {
+          identity.chainId = BigInt(data.result);
+        } catch {
+          // Keep the endpoint marked reachable but unverified.
+        }
+      }
+    }
+  } catch {
+    // Unreachable endpoints are cached briefly to avoid retrying every request.
+  }
+  rpcEndpointIdentityCache.set(url, identity);
+  return identity;
+}
+
 // File upload: 10 req / 10 min
 const uploadLimiter = rateLimit({ windowMs: 10 * 60_000, max: 10, standardHeaders: true, legacyHeaders: false, message: { error: "Too many uploads. Please wait." } });
 
@@ -346,23 +380,52 @@ function requireAuth(req: Request, res: Response, next: any) {
 function requireAdmin(req: Request, res: Response, next: any) {
   if (!req.isAuthenticated()) return res.status(401).json({ error: "Unauthorized" });
   const user = req.user as any;
-  if (!user._isAdmin && !user._isFounder) return res.status(403).json({ error: "Forbidden" });
-  next();
+  if (!user?.id) return res.status(401).json({ error: "Unauthorized" });
+
+  // Do not rely on a role snapshot cached in the Passport session at login.
+  void pgPool.query<{ role: string }>(
+    `SELECT role FROM user_roles WHERE user_id = $1`,
+    [user.id],
+  ).then(({ rows }) => {
+    const roles = normalizeRoleNames(rows);
+    user.roles = roles;
+    user._isFounder = hasFounderRole(roles);
+    user._isAdmin = hasAdminRole(roles);
+    user._rolesLoaded = true;
+    if (!user._isAdmin) return res.status(403).json({ error: "Admin access required" });
+    next();
+  }).catch((error: any) => {
+    console.error("[auth] Could not verify admin role:", error?.message ?? error);
+    res.status(503).json({ error: "Could not verify admin access. Please retry." });
+  });
 }
 
 async function enrichUserWithRoles(req: Request, _res: Response, next: any) {
   if (req.isAuthenticated() && req.user) {
     const user = req.user as any;
     if (!("_rolesLoaded" in user)) {
-      const roles = await storage.getUserRoles(user.id);
-      const roleNames = [...new Set(roles.map((r: any) => r.role))];
+      const roleNames = normalizeRoleNames(await storage.getUserRoles(user.id));
       user.roles = roleNames;
-      user._isFounder = roleNames.includes("founder");
-      user._isAdmin = roleNames.includes("admin") || roleNames.includes("founder");
+      user._isFounder = hasFounderRole(roleNames);
+      user._isAdmin = hasAdminRole(roleNames);
       user._rolesLoaded = true;
     }
   }
   next();
+}
+
+function getInfrastructureRpcUrls(network: "mainnet" | "testnet"): string[] {
+  const configuredUrls = network === "mainnet"
+    ? getConfiguredGydsRpcEndpoints()
+    : [
+        process.env.GYDS_TESTNET_RPC_URL,
+        ...(process.env.GYDS_TESTNET_RPC_BACKUP_URLS ?? "").split(","),
+      ];
+  return buildRpcEndpointList(configuredUrls, Object.values(NETWORK_CFGS[network].ports));
+}
+
+function checkInfrastructureRpc(network: "mainnet" | "testnet") {
+  return Promise.all(getInfrastructureRpcUrls(network).map((url) => checkRpcEndpoint(url)));
 }
 
 type RouteRegistrar = {
@@ -387,12 +450,12 @@ export function registerRoutes(expressApp: Express) {
     if (!req.isAuthenticated()) return res.json(null);
     const user = req.user as any;
     // Always fetch live roles from DB — req.user never has them populated
-    const roleRows = await pgPool.query(
+    const roleRows = await pgPool.query<{ role: string }>(
       `SELECT role FROM user_roles WHERE user_id = $1`, [user.id]
     ).catch(() => ({ rows: [] as any[] }));
-    const roles: string[] = [...new Set(roleRows.rows.map((r: any) => r.role))];
-    const isAdmin = roles.includes('admin') || roles.includes('founder');
-    const isFounder = roles.includes('founder');
+    const roles = normalizeRoleNames(roleRows.rows);
+    const isAdmin = hasAdminRole(roles);
+    const isFounder = hasFounderRole(roles);
     res.json({
       id: user.id,
       email: user.email,
@@ -458,7 +521,10 @@ export function registerRoutes(expressApp: Express) {
     try {
       const { rows } = await pgPool.query(`SELECT is_public FROM profiles WHERE user_id=$1`, [user.id]);
       res.json({ is_public: rows[0]?.is_public ?? false });
-    } catch { res.json({ is_public: false }); }
+    } catch (e: any) {
+      console.error("[profile/privacy] Failed to load setting:", e.message);
+      res.status(500).json({ error: "Could not load profile privacy setting" });
+    }
   });
 
   app.patch("/api/profile/privacy", requireAuth, async (req, res) => {
@@ -466,9 +532,34 @@ export function registerRoutes(expressApp: Express) {
     const { is_public } = req.body;
     if (typeof is_public !== 'boolean') return res.status(400).json({ error: 'is_public must be boolean' });
     try {
-      await pgPool.query(`UPDATE profiles SET is_public=$1, updated_at=NOW() WHERE user_id=$2`, [is_public, user.id]);
-      res.json({ ok: true, is_public });
-    } catch (e: any) { res.status(500).json({ error: e.message }); }
+      let { rows } = await pgPool.query(
+        `UPDATE profiles SET is_public=$1, updated_at=NOW() WHERE user_id=$2 RETURNING is_public`,
+        [is_public, user.id],
+      );
+      if (!rows[0]) {
+        // Existing deployments may have a profiles table without the expected
+        // user_id unique constraint. Update first so changing privacy does not
+        // depend on that constraint being available.
+        ({ rows } = await pgPool.query(
+          `INSERT INTO profiles (user_id, is_public)
+           VALUES ($1, $2)
+           ON CONFLICT DO NOTHING
+           RETURNING is_public`,
+          [user.id, is_public],
+        ));
+        if (!rows[0]) {
+          ({ rows } = await pgPool.query(
+            `UPDATE profiles SET is_public=$1, updated_at=NOW() WHERE user_id=$2 RETURNING is_public`,
+            [is_public, user.id],
+          ));
+        }
+      }
+      if (!rows[0]) throw new Error("Could not find or create the profile privacy record");
+      res.json({ ok: true, is_public: rows[0].is_public });
+    } catch (e: any) {
+      console.error("[profile/privacy] Failed to save setting:", e.message);
+      res.status(500).json({ error: "Could not save profile privacy setting" });
+    }
   });
 
   // ── Public profile view ────────────────────────────────────────────────────
@@ -1122,6 +1213,10 @@ export function registerRoutes(expressApp: Express) {
     const user = req.user as any;
     const { key, value } = req.body;
     const row = await storage.upsertConfig(key, value, user.id);
+    if (key === "ai_firewall_settings") {
+      if (typeof value?.enabled === "boolean") setApplicationFirewallEnabled(value.enabled);
+      await refreshSecuritySettings();
+    }
     res.json(row);
   });
 
@@ -2090,7 +2185,7 @@ export function registerRoutes(expressApp: Express) {
   });
   const serJail = (r: any) => ({
     id: r.id, jail_name: r.jailName ?? r.jail_name,
-    is_enabled: r.isEnabled ?? r.is_enabled ?? true,
+    is_enabled: r.isEnabled ?? r.is_enabled ?? false,
     max_retries: r.maxRetries ?? r.max_retries ?? 5,
     ban_time: r.banTime ?? r.ban_time ?? 3600,
     find_time: r.findTime ?? r.find_time ?? 600,
@@ -2140,6 +2235,55 @@ export function registerRoutes(expressApp: Express) {
     ...(b.action      !== undefined && { action:      b.action }),
     ...(b.description !== undefined && { description: b.description }),
   });
+  let fail2banSeedPromise: Promise<any[]> | null = null;
+  const ensureDefaultFail2BanJails = (userId: string): Promise<any[]> => {
+    if (fail2banSeedPromise) return fail2banSeedPromise;
+
+    fail2banSeedPromise = (async () => {
+      const marker = await storage.getConfig("fail2ban_default_jails_v1_seeded");
+      if (marker?.configValue?.initialized === true) {
+        return storage.getFail2banJails();
+      }
+
+      const currentJails = await storage.getFail2banJails();
+      for (const jail of currentJails) {
+        if (jail.isEnabled !== false) {
+          await storage.updateFail2banJail(jail.id, { isEnabled: false });
+        }
+      }
+
+      const existingNames = new Set(
+        currentJails.map((jail: any) => String(jail.jailName ?? jail.jail_name).toLowerCase()),
+      );
+      for (const preset of DEFAULT_FAIL2BAN_JAILS) {
+        if (existingNames.has(preset.jail_name.toLowerCase())) continue;
+        await storage.insertFail2banJail({
+          jailName: preset.jail_name,
+          isEnabled: false,
+          maxRetries: preset.max_retries,
+          banTime: preset.ban_time,
+          findTime: preset.find_time,
+          logPath: preset.log_path,
+          filterName: preset.filter_name,
+          action: preset.action,
+          description: preset.description,
+          createdBy: userId,
+        } as any);
+      }
+
+      await storage.upsertConfig(
+        "fail2ban_default_jails_v1_seeded",
+        { initialized: true },
+        userId,
+      );
+      return storage.getFail2banJails();
+    })();
+
+    const seedPromise = fail2banSeedPromise;
+    return seedPromise.finally(() => {
+      if (fail2banSeedPromise === seedPromise) fail2banSeedPromise = null;
+    });
+  };
   const mapIp = (b: any) => ({
     ...(b.ip_address !== undefined && { ipAddress: b.ip_address }),
     ...(b.list_type  !== undefined && { listType:  b.list_type }),
@@ -2177,11 +2321,22 @@ export function registerRoutes(expressApp: Express) {
     await storage.deleteFirewallRule(req.params.id); res.json({ ok: true });
   });
 
+  app.post("/api/firewall/jails/seed-defaults", requireAdmin, async (req, res) => {
+    const user = req.user as any;
+    const rows = await ensureDefaultFail2BanJails(user.id);
+    res.json(rows.map(serJail));
+  });
   app.get("/api/firewall/jails", requireAdmin, async (_req, res) => {
     const rows = await storage.getFail2banJails(); res.json(rows.map(serJail));
   });
   app.post("/api/firewall/jails", requireAdmin, async (req, res) => {
-    const row = await storage.insertFail2banJail(mapJail(req.body) as any); res.json(serJail(row));
+    const user = req.user as any;
+    const body = { ...(req.body ?? {}), is_enabled: req.body?.is_enabled ?? false };
+    const row = await storage.insertFail2banJail({
+      ...mapJail(body),
+      createdBy: user.id,
+    } as any);
+    res.json(serJail(row));
   });
   app.patch("/api/firewall/jails/:id", requireAdmin, async (req, res) => {
     const row = await storage.updateFail2banJail(req.params.id, mapJail(req.body)); res.json(serJail(row));
@@ -2227,6 +2382,64 @@ export function registerRoutes(expressApp: Express) {
   });
 
   // ── AI Firewall / Security enforcement routes ──────────────────────────────
+  app.patch("/api/security/toggles", requireAdmin, async (req, res) => {
+    const body = req.body ?? {};
+    const allowedKeys = new Set(["firewallEnabled", "ipBlockEnabled"]);
+    if (Object.keys(body).some(key => !allowedKeys.has(key))) {
+      return res.status(400).json({ error: "Only firewallEnabled and ipBlockEnabled can be changed here." });
+    }
+    const hasFirewallSetting = Object.prototype.hasOwnProperty.call(body, "firewallEnabled");
+    const hasIpBlockSetting = Object.prototype.hasOwnProperty.call(body, "ipBlockEnabled");
+    if (!hasFirewallSetting && !hasIpBlockSetting) {
+      return res.status(400).json({ error: "At least one firewall setting is required." });
+    }
+    if (
+      (hasFirewallSetting && typeof body.firewallEnabled !== "boolean") ||
+      (hasIpBlockSetting && typeof body.ipBlockEnabled !== "boolean")
+    ) {
+      return res.status(400).json({ error: "Firewall settings must be boolean values." });
+    }
+
+    const actor = req.user as any;
+    try {
+      if (hasFirewallSetting) {
+        const existingRow = await storage.getConfig("ai_firewall_settings");
+        const storedValue = existingRow?.configValue;
+        const currentSettings = typeof storedValue === "string"
+          ? JSON.parse(storedValue)
+          : storedValue && typeof storedValue === "object"
+            ? storedValue
+            : {};
+        await storage.upsertConfig(
+          "ai_firewall_settings",
+          { ...currentSettings, enabled: body.firewallEnabled },
+          actor.id,
+        );
+        setApplicationFirewallEnabled(body.firewallEnabled);
+      }
+      if (hasIpBlockSetting) {
+        await setIpBlockEnforcement(body.ipBlockEnabled);
+      }
+      await refreshSecuritySettings();
+      await storage.insertAuditLog({
+        userId: actor.id,
+        userEmail: actor.email ?? null,
+        action: "Updated firewall enforcement",
+        category: "firewall",
+        targetType: "security_settings",
+        details: {
+          ...(hasFirewallSetting && { firewallEnabled: body.firewallEnabled }),
+          ...(hasIpBlockSetting && { ipBlockEnabled: body.ipBlockEnabled }),
+        } as any,
+        ipAddress: getClientIp(req),
+      } as any).catch(() => {});
+      res.json({ ok: true, status: getFirewallStatus() });
+    } catch (error: any) {
+      console.error("[Security] Could not update firewall settings:", error?.message ?? error);
+      res.status(500).json({ error: "Could not save firewall settings." });
+    }
+  });
+
   // Status
   app.get("/api/security/status", requireAdmin, (_req, res) => {
     res.json(getFirewallStatus());
@@ -2716,7 +2929,7 @@ export function registerRoutes(expressApp: Express) {
 
     // 3c. Widen to all localhost fallback ports if mainnet and still no data
     if (!onchainBlockHeight && netParam === "mainnet") {
-      for (const port of [8545, 8565, 8555, 8575, 8585]) {
+      for (const port of [8545, 8547, 8565, 8555, 8575, 8585]) {
         const url = `http://localhost:${port}`;
         const alreadyTried = rpcNode ? `http://localhost:${rpcNode.port}` : null;
         if (url === alreadyTried) continue;
@@ -3677,8 +3890,8 @@ export function registerRoutes(expressApp: Express) {
   // ── Treasury wallets (founder + reserved) ──────────────────────────────────
   // Balances are derived from PostgreSQL: confirmed token_operations (genesis
   // premine, mints, burns) plus confirmed GYDS transactions in/out.
-  async function reservedWalletBalances() {
-    const addresses = RESERVED_WALLETS.map((w) => w.address.toLowerCase());
+  async function reservedWalletBalances(wallets = getConfiguredReservedWallets()) {
+    const addresses = wallets.map((w) => w.address.toLowerCase());
 
     const ops = await pgPool.query(
       `SELECT LOWER(wallet_address) AS addr, operation_type, SUM(amount::numeric) AS total
@@ -3718,7 +3931,7 @@ export function registerRoutes(expressApp: Express) {
       if (tx.to_addr in balances) balances[tx.to_addr] += amount;
     }
 
-    return RESERVED_WALLETS.map((w) => ({
+    return wallets.map((w) => ({
       ...w,
       address: w.address.toLowerCase(),
       balance: Math.max(0, balances[w.address.toLowerCase()] ?? 0),
@@ -3727,9 +3940,15 @@ export function registerRoutes(expressApp: Express) {
 
   app.get("/api/admin/treasury/wallets", requireAdmin, async (_req, res) => {
     try {
-      const wallets = await reservedWalletBalances();
+      res.setHeader("Cache-Control", "no-store");
+      const configuration = getReservedWalletConfiguration();
+      const wallets = configuration.configured
+        ? await reservedWalletBalances(configuration.wallets)
+        : configuration.wallets.map((wallet) => ({ ...wallet, balance: 0 }));
       res.json({
         ok: true,
+        configured: configuration.configured,
+        issues: configuration.issues,
         totalSupply: TOTAL_GENESIS_SUPPLY,
         wallets,
       });
@@ -3740,7 +3959,10 @@ export function registerRoutes(expressApp: Express) {
 
   app.get("/api/admin/treasury/transfers", requireAdmin, async (_req, res) => {
     try {
-      const addresses = RESERVED_WALLETS.map((w) => w.address.toLowerCase());
+      res.setHeader("Cache-Control", "no-store");
+      const configuration = getReservedWalletConfiguration();
+      if (!configuration.configured) return res.json({ ok: true, configured: false, transfers: [] });
+      const addresses = configuration.wallets.map((w) => w.address.toLowerCase());
       const { rows } = await pgPool.query(
         `SELECT id, from_address AS "fromAddress", to_address AS "toAddress",
                 amount::numeric AS amount, COALESCE(fee,0)::numeric AS fee,
@@ -3765,6 +3987,14 @@ export function registerRoutes(expressApp: Express) {
       const to = String(req.body?.to ?? "").toLowerCase().trim();
       const amount = Number(req.body?.amount ?? 0);
 
+      const configuration = getReservedWalletConfiguration();
+      if (!configuration.configured) {
+        return res.status(503).json({
+          ok: false,
+          error: "Treasury wallet addresses are not fully configured on this server.",
+          issues: configuration.issues,
+        });
+      }
       if (!isReservedAddress(from)) return res.status(400).json({ ok: false, error: "Sender must be a treasury wallet" });
       if (!/^0x[a-f0-9]{40}$/.test(to)) return res.status(400).json({ ok: false, error: "Invalid recipient address" });
       if (from === to) return res.status(400).json({ ok: false, error: "Sender and recipient must differ" });
@@ -4060,7 +4290,10 @@ export function registerRoutes(expressApp: Express) {
     }
     const network = requestedNetwork as (typeof ALL_NETWORKS)[number];
     const chainId = NETWORK_CFGS[network].chainId;
-    const addresses = RESERVED_WALLETS.filter((wallet) => wallet.allocation > 0).map((wallet) => wallet.address);
+    const walletConfiguration = getReservedWalletConfiguration();
+    const addresses = walletConfiguration.configured
+      ? walletConfiguration.wallets.filter((wallet) => wallet.allocation > 0).map((wallet) => wallet.address)
+      : [];
 
     try {
       const { rows } = await pgPool.query<{
@@ -4074,13 +4307,14 @@ export function registerRoutes(expressApp: Express) {
          WHERE is_approved=true
            AND is_online=true
            AND COALESCE(network, 'mainnet')=$1
-           AND node_type IN ('rpc', 'fullnode', 'validator', 'genesis')
+           AND node_type IN ('rpc', 'fullnode', 'boostnode', 'validator', 'genesis')
            AND (ip_address IS NOT NULL OR hostname IS NOT NULL)
          ORDER BY CASE node_type
            WHEN 'rpc' THEN 0
            WHEN 'fullnode' THEN 1
-           WHEN 'validator' THEN 2
-           WHEN 'genesis' THEN 3
+           WHEN 'boostnode' THEN 2
+           WHEN 'validator' THEN 3
+           WHEN 'genesis' THEN 4
            ELSE 4
          END
          LIMIT 8`,
@@ -4099,14 +4333,15 @@ export function registerRoutes(expressApp: Express) {
         }
       }
 
-      const configuredRpc = network === "testnet"
-        ? process.env.GYDS_TESTNET_RPC_URL
-        : network === "devnet"
-          ? process.env.GYDS_DEVNET_RPC_URL
-          : process.env.GYDS_RPC_URL;
-      const configuredUrl = normalizeNodeRpcUrl(configuredRpc, null, NETWORK_CFGS[network].ports.rpc);
-      if (configuredUrl && !candidates.some((candidate) => candidate.url === configuredUrl)) {
-        candidates.push({ url: configuredUrl, nodeType: "configured-rpc" });
+      const configuredRpcs = network === "mainnet"
+        ? getConfiguredGydsRpcEndpoints()
+        : [network === "testnet" ? process.env.GYDS_TESTNET_RPC_URL : process.env.GYDS_DEVNET_RPC_URL]
+          .filter((url): url is string => Boolean(url?.trim()));
+      for (const configuredRpc of configuredRpcs) {
+        const configuredUrl = normalizeNodeRpcUrl(configuredRpc, null, NETWORK_CFGS[network].ports.rpc);
+        if (configuredUrl && !candidates.some((candidate) => candidate.url === configuredUrl)) {
+          candidates.push({ url: configuredUrl, nodeType: "configured-rpc" });
+        }
       }
 
       for (const candidate of candidates) {
@@ -4137,19 +4372,29 @@ export function registerRoutes(expressApp: Express) {
   // ── Genesis JSON builder — fixed approved allocations for new chains ────────
   // Existing database balances are intentionally excluded from a fresh genesis.
   app.get("/api/chain/genesis.json", (req, res) => {
+    res.setHeader("Cache-Control", "no-store");
     const requestedNetwork = String(req.query.network ?? "mainnet");
     const genesisNetwork = ALL_NETWORKS.includes(requestedNetwork as any)
       ? requestedNetwork as (typeof ALL_NETWORKS)[number]
       : "mainnet";
     const chainId = NETWORK_CFGS[genesisNetwork].chainId;
-    const FOUNDER = (process.env.FOUNDER_WALLET ?? '0xd43455e4ef3E472d81aaA848046FF9a55285F5Fc').toLowerCase();
+    const walletConfiguration = getReservedWalletConfiguration();
+    if (!walletConfiguration.configured) {
+      return res.status(503).json({
+        error: "Genesis recipients are not fully configured on this server.",
+        issues: walletConfiguration.issues,
+      });
+    }
+    const wallets = walletConfiguration.wallets;
+    const founder = wallets.find((wallet) => wallet.key === "founder");
+    if (!founder) return res.status(503).json({ error: "Configure a founder genesis recipient before exporting genesis.json." });
 
     try {
       const alloc: Record<string, { balance: string }> = {};
       if (TOTAL_GENESIS_SUPPLY !== 3_000_000_000) {
         throw new Error(`Configured genesis allocation totals ${TOTAL_GENESIS_SUPPLY}, expected 3000000000 GYDS`);
       }
-      for (const wallet of RESERVED_WALLETS) {
+      for (const wallet of wallets) {
         if (!Number.isSafeInteger(wallet.allocation) || wallet.allocation < 0) {
           throw new Error(`Invalid genesis allocation for ${wallet.key}`);
         }
@@ -4180,7 +4425,7 @@ export function registerRoutes(expressApp: Express) {
         difficulty: '1',
         gasLimit: '0x47b760',
         // Clique: 32-byte vanity + 20-byte sealer address + 65-byte seal
-        extradata: '0x' + '0'.repeat(64) + FOUNDER.slice(2) + '0'.repeat(130),
+        extradata: '0x' + '0'.repeat(64) + founder.address.slice(2) + '0'.repeat(130),
         alloc,
       };
 
@@ -4488,7 +4733,11 @@ export function registerRoutes(expressApp: Express) {
   });
 
   app.post("/api/rpc", rpcLimiter, async (req, res) => {
-    const network = ((req.query.network as string) || req.body?._network || "mainnet") as ValidNetwork;
+    const requestedNetwork = String(req.query.network ?? req.body?._network ?? "mainnet").toLowerCase();
+    const network: ValidNetwork = VALID_NETWORKS.includes(requestedNetwork as ValidNetwork)
+      ? requestedNetwork as ValidNetwork
+      : "mainnet";
+    const expectedNetwork = NETWORK_CFGS[network];
     const all = testNodeManager.status() as any;
     const netStatus = all[VALID_NETWORKS.includes(network) ? network : "mainnet"] ?? {};
     const prioritized = ["rpc", "fullnode", "boostnode", "lite", "validator"] as const;
@@ -4512,7 +4761,7 @@ export function registerRoutes(expressApp: Express) {
         : (process.env.GYDS_RPC_URL || "http://localhost:8545");
     if (!urls.includes(primary)) urls.push(primary);
     const fallbackPorts = network === "mainnet"
-      ? [8545, 8565, 8555, 8575, 8585]
+      ? [8545, 8547, 8565, 8555, 8575, 8585]
       : network === "testnet"
         ? [8600, 8602, 8601, 8603, 8604]
         : [8700, 8702, 8701, 8703, 8704];
@@ -4524,23 +4773,80 @@ export function registerRoutes(expressApp: Express) {
     const body = { ...req.body };
     delete body._network; // strip internal field before forwarding
 
+    const mismatchedChainIds = new Set<string>();
+    let unverifiedReachableEndpoint = false;
     for (const url of urls) {
       try {
+        const identity = await getRpcEndpointIdentity(url);
+        if (!identity.reachable) continue;
+        if (identity.chainId === null) {
+          unverifiedReachableEndpoint = true;
+          continue;
+        }
+        if (identity.chainId !== BigInt(expectedNetwork.chainId)) {
+          mismatchedChainIds.add(identity.chainId.toString());
+          continue;
+        }
+
+        // Always return a canonical EVM hex quantity. Some upstreams return the
+        // same numeric ID in decimal, which wallets reject as "unrecognized".
+        if (body.method === "eth_chainId") {
+          return res.json({
+            jsonrpc: "2.0",
+            id: body.id ?? 1,
+            result: expectedNetwork.chainIdHex,
+          });
+        }
+        if (body.method === "net_version") {
+          return res.json({
+            jsonrpc: "2.0",
+            id: body.id ?? 1,
+            result: String(expectedNetwork.chainId),
+          });
+        }
+
         const upstream = await fetch(url, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(body),
           signal: AbortSignal.timeout(10000),
         });
+        if (!upstream.ok) continue;
         const data = await upstream.json();
         res.json(data);
         return;
       } catch {}
     }
+
+    const requestId = req.body?.id ?? null;
+    if (mismatchedChainIds.size > 0 || unverifiedReachableEndpoint) {
+      const reported = mismatchedChainIds.size > 0
+        ? ` Reported chain ID(s): ${[...mismatchedChainIds].join(", ")}.`
+        : "";
+      return res.status(502).json({
+        jsonrpc: "2.0",
+        error: {
+          code: -32000,
+          message: `No ${network} RPC endpoint could be verified against chain ID ${expectedNetwork.chainId}.${reported}`,
+        },
+        id: requestId,
+      });
+    }
+
+    // Wallets need the network identity before they can add a chain. If the
+    // node is offline, return only the configured identity methods; all live
+    // data and transaction methods still require a reachable matching node.
+    if (body.method === "eth_chainId") {
+      return res.json({ jsonrpc: "2.0", id: body.id ?? 1, result: expectedNetwork.chainIdHex });
+    }
+    if (body.method === "net_version") {
+      return res.json({ jsonrpc: "2.0", id: body.id ?? 1, result: String(expectedNetwork.chainId) });
+    }
+
     res.status(502).json({
       jsonrpc: "2.0",
-      error: { code: -32603, message: `All RPC endpoints unreachable. Tried: ${urls.join(', ')}` },
-      id: req.body?.id ?? null,
+      error: { code: -32603, message: `No live ${network} RPC endpoint is available.` },
+      id: requestId,
     });
   });
 
@@ -5300,19 +5606,24 @@ export function registerRoutes(expressApp: Express) {
     try {
       const feeds = await storage.getOracleFeeds();
       const prices: Record<string, number | string> = {};
-      const activeFeeds = feeds.filter((feed: any) => feed.active && feed.has_submission);
-      for (const feed of activeFeeds as any[]) {
+      const feedStatus: Record<string, ReturnType<typeof getOracleFeedHealth> & { value: number | null }> = {};
+      const liveTimestamps: number[] = [];
+      for (const feed of feeds as any[]) {
         const feedId = String(feed.feed_id ?? "").trim().toUpperCase();
+        const health = getOracleFeedHealth(feed);
         const pair = feedId.split("/");
         const symbol = pair.length === 2 && pair[1] === "USD" ? pair[0] : feedId;
         const value = Number(feed.value);
-        if (symbol && Number.isFinite(value) && value > 0) prices[symbol] = value;
+        const liveValue = health.status === "live" && Number.isFinite(value) && value > 0
+          ? value
+          : null;
+        feedStatus[symbol] = { ...health, value: liveValue };
+        if (liveValue !== null) {
+          prices[symbol] = liveValue;
+          if (health.sourceUpdatedAt) liveTimestamps.push(new Date(health.sourceUpdatedAt).getTime());
+        }
       }
-      const latestTimestamp = activeFeeds
-        .filter((feed: any) => Number(feed.value) > 0 && feed.last_updated)
-        .map((feed: any) => new Date(feed.last_updated).getTime())
-        .filter(Number.isFinite)
-        .sort((a: number, b: number) => b - a)[0] ?? null;
+      const latestTimestamp = liveTimestamps.filter(Number.isFinite).sort((a, b) => b - a)[0] ?? null;
       return res.json({
         ...prices,
         GYDS: prices.GYDS ?? null,
@@ -5320,7 +5631,8 @@ export function registerRoutes(expressApp: Express) {
         BTC: prices.BTC ?? null,
         ETH: prices.ETH ?? null,
         updated_at: latestTimestamp ? new Date(latestTimestamp).toISOString() : null,
-        source: "admin-configured-oracle-feeds",
+        source: "automated-oracle-feeds",
+        feeds: feedStatus,
       });
     } catch (e: any) {
       return res.status(500).json({ error: e.message });
@@ -5475,39 +5787,25 @@ export function registerRoutes(expressApp: Express) {
 
   // ── Oracle Admin ────────────────────────────────────────────────────────────
   app.get("/api/oracle/feeds", async (_req, res) => {
-    try { res.json(await (storage as any).getOracleFeeds()); }
+    try {
+      const feeds = await storage.getOracleFeeds();
+      res.json(feeds.map((feed: any) => ({ ...feed, health: getOracleFeedHealth(feed) })));
+    }
     catch (e: any) { res.status(500).json({ error: e.message }); }
   });
 
-  app.post("/api/admin/oracle/feeds", requireAdmin, async (req, res) => {
-    const feedId = normalizeOracleFeedId(req.body?.feedId ?? req.body?.symbol);
-    const provider = typeof req.body?.provider === "string" ? req.body.provider.trim() : "manual";
-    const description = typeof req.body?.description === "string" ? req.body.description.trim() : "";
-    const value = normalizeOracleValue(req.body?.value ?? "0");
-    const decimals = normalizeOracleDecimals(req.body?.decimals);
-    const active = req.body?.active ?? true;
-    if (!feedId) return res.status(400).json({ error: "Feed ID must be a symbol or pair such as GYDS/USD." });
-    if (!provider || provider.length > 80) return res.status(400).json({ error: "Provider label must be 1–80 characters." });
-    if (description.length > 240) return res.status(400).json({ error: "Description must be 240 characters or fewer." });
-    if (value === null) return res.status(400).json({ error: "Feed value must be a non-negative decimal number." });
-    if (decimals === null) {
-      return res.status(400).json({ error: "Feed decimals must be a whole number from 0 to 18." });
-    }
-    if (typeof active !== "boolean") return res.status(400).json({ error: "Feed active state must be a boolean." });
+  app.post("/api/admin/oracle/refresh", requireAdmin, async (_req, res) => {
     try {
-      const feed = await (storage as any).createOracleFeed({
-        feedId,
-        description: description || null,
-        value,
-        decimals,
-        provider,
-        active,
-      });
-      res.status(201).json(feed);
-    } catch (error: any) {
-      if (error?.code === "23505") return res.status(409).json({ error: "That oracle feed ID already exists." });
-      res.status(500).json({ error: error?.message ?? "Could not create oracle feed." });
+      res.json({ ...(await refreshOracleFeeds()), checkedAt: new Date().toISOString() });
+    } catch (e: any) {
+      res.status(500).json({ error: e.message ?? "Could not refresh oracle prices." });
     }
+  });
+
+  app.post("/api/admin/oracle/feeds", requireAdmin, (_req, res) => {
+    res.status(409).json({
+      error: "Oracle feed definitions are provisioned by the system; manual feed creation is disabled.",
+    });
   });
 
   const updateOracleFeedFromBody = async (feedIdInput: unknown, body: any, res: any) => {
@@ -5515,9 +5813,7 @@ export function registerRoutes(expressApp: Express) {
     if (!feedId) return res.status(400).json({ error: "A valid feed ID is required." });
     const patch: Record<string, unknown> = {};
     if (body?.value !== undefined) {
-      const value = normalizeOracleValue(body.value);
-      if (value === null) return res.status(400).json({ error: "Feed value must be a non-negative decimal number." });
-      patch.value = value;
+      return res.status(400).json({ error: "Oracle prices are provider-managed and cannot be entered manually." });
     }
     if (body?.description !== undefined) {
       if (body.description !== null && typeof body.description !== "string") {
@@ -5699,19 +5995,7 @@ export function registerRoutes(expressApp: Express) {
       const [validatorRows, nodeRows, rpcHealth] = await Promise.all([
         storage.getValidators?.().catch(() => [] as any[]),
         pgPool?.query(`SELECT COUNT(*) as total, SUM(CASE WHEN is_synced THEN 1 ELSE 0 END) as synced FROM node_installations`).catch(() => ({ rows: [{ total: 0, synced: 0 }] })),
-        (async () => {
-          const rpcEndpoints = ["https://rpc.netlifegy.com", "https://rpc2.netlifegy.com", "https://rpc3.netlifegy.com"];
-          return Promise.all(rpcEndpoints.map(async url => {
-            try {
-              const ctrl = new AbortController();
-              const t = setTimeout(() => ctrl.abort(), 4000);
-              const r = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", method: "eth_blockNumber", params: [], id: 1 }), signal: ctrl.signal });
-              clearTimeout(t);
-              const d: any = await r.json();
-              return { url, reachable: !!d.result, blockNumber: d.result };
-            } catch (e: any) { return { url, reachable: false, error: e.message }; }
-          }));
-        })(),
+        checkInfrastructureRpc("mainnet"),
       ]);
       const validators = Array.isArray(validatorRows) ? validatorRows : [];
       const nodeSummary = nodeRows?.rows?.[0] ?? { total: 0, synced: 0 };
@@ -5759,26 +6043,13 @@ export function registerRoutes(expressApp: Express) {
   });
 
   app.get("/api/health", async (_req, res) => {
-    const rpcEndpoints = ["https://rpc.netlifegy.com", "https://rpc2.netlifegy.com", "https://rpc3.netlifegy.com"];
-    const checkRpc = async (url: string) => {
-      try {
-        const ctrl = new AbortController();
-        const t = setTimeout(() => ctrl.abort(), 5000);
-        const r = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", method: "eth_blockNumber", params: [], id: 1 }), signal: ctrl.signal });
-        clearTimeout(t);
-        const d: any = await r.json();
-        return { url, reachable: !!d.result, blockNumber: d.result };
-      } catch (e: any) { return { url, reachable: false, error: e.message }; }
-    };
-    const rpcChecks = await Promise.all(rpcEndpoints.map(checkRpc));
+    const rpcChecks = await checkInfrastructureRpc("mainnet");
     const allRpcOk = rpcChecks.some((r: any) => r.reachable);
     res.json({ status: allRpcOk ? "healthy" : "degraded", timestamp: new Date().toISOString(), chain_id: 198282, components: { rpc: rpcChecks } });
   });
 
   // ── Full infrastructure health check (replaces Supabase Edge Function) ──────
   app.get("/api/health/full", async (_req, res) => {
-    const rpcEndpoints = ["https://rpc.netlifegy.com", "https://rpc2.netlifegy.com", "https://rpc3.netlifegy.com"];
-
     const checkEndpoint = async (url: string, timeout = 5000) => {
       const start = Date.now();
       try {
@@ -5790,18 +6061,6 @@ export function registerRoutes(expressApp: Express) {
       } catch (e: any) { return { reachable: false, latency: Date.now() - start, error: e.message }; }
     };
 
-    const checkRpc = async (url: string) => {
-      const start = Date.now();
-      try {
-        const ctrl = new AbortController();
-        const t = setTimeout(() => ctrl.abort(), 5000);
-        const r = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", method: "eth_blockNumber", params: [], id: 1 }), signal: ctrl.signal });
-        clearTimeout(t);
-        const d: any = await r.json();
-        return { url, reachable: !!d.result, latency: Date.now() - start, blockNumber: d.result };
-      } catch (e: any) { return { url, reachable: false, latency: Date.now() - start, error: e.message }; }
-    };
-
     const dbStart = Date.now();
     let dbCheck = { reachable: false, latency: 0, error: "No pool" };
     try {
@@ -5810,14 +6069,20 @@ export function registerRoutes(expressApp: Express) {
     } catch (e: any) { dbCheck = { reachable: false, latency: Date.now() - dbStart, error: e.message }; }
 
     const [rpcChecks, wsCheck, explorerCheck, vpnCheck, testnetCheck] = await Promise.all([
-      Promise.all(rpcEndpoints.map(checkRpc)),
+      checkInfrastructureRpc("mainnet"),
       checkEndpoint("https://ws.netlifegy.com"),
       checkEndpoint("https://explorer.netlifegy.com"),
       checkEndpoint("https://vpn.netlifegy.com", 3000),
-      checkRpc("https://testnet-rpc.netlifegy.com"),
+      checkInfrastructureRpc("testnet"),
     ]);
 
     const allRpcOk = rpcChecks.some((r: any) => r.reachable);
+    const testnetResult = testnetCheck.find((result) => result.reachable) ?? testnetCheck[0] ?? {
+      url: "testnet RPC",
+      reachable: false,
+      latency: 0,
+      error: "No testnet RPC endpoints are configured.",
+    };
     const overallHealthy = dbCheck.reachable && allRpcOk;
 
     res.status(overallHealthy ? 200 : 503).json({
@@ -5830,7 +6095,7 @@ export function registerRoutes(expressApp: Express) {
         websocket: { url: "wss://ws.netlifegy.com", ...wsCheck },
         explorer: { url: "https://explorer.netlifegy.com", ...explorerCheck },
         vpn: { url: "vpn.netlifegy.com", ...vpnCheck },
-        testnet: { url: "https://testnet-rpc.netlifegy.com", ...testnetCheck },
+        testnet: testnetResult,
       },
     });
   });
@@ -6263,6 +6528,24 @@ export function registerRoutes(expressApp: Express) {
     }
   });
 
+  const oracleRefreshJob = defineJob({
+    id: 'oracle-feed-refresh',
+    name: 'Live Oracle Feed Refresh',
+    description: 'Refreshes supported crypto oracle prices from verified live providers',
+    schedule: '* * * * *',
+    intervalMs: 60_000,
+    enabled: true,
+    fn: async () => {
+      const result = await refreshOracleFeeds();
+      const updated = result.updated.length ? result.updated.join(", ") : "none";
+      const failures = Object.entries(result.failed).map(([feed, message]) => `${feed}: ${message}`).join("; ");
+      return `Updated: ${updated}. ${result.skipped ? "Refresh skipped because a recent update is already running." : failures ? `Unavailable: ${failures}` : "All configured sources are current."}`;
+    },
+  });
+  void oracleRefreshJob.fn().catch((error) => {
+    console.warn("[oracle] Initial live price refresh failed:", error?.message ?? error);
+  });
+
   defineJob({ id: 'health-check', name: 'Health Check Ping', description: 'Pings configured RPC endpoints and logs availability', schedule: '*/15 * * * *', intervalMs: 900_000, enabled: true,
     fn: async () => {
       const endpoints = [
@@ -6417,99 +6700,6 @@ export function registerRoutes(expressApp: Express) {
       job.lastStatus = 'error'; job.errorCount++; job.lastOutput = String(e?.message || e);
     }
     job.lastRun = new Date(); job.lastDuration = Date.now() - start;
-  });
-
-  // ── GitHub Webhook Receiver ─────────────────────────────────────────────────
-  // This endpoint is called by GitHub when any of the node repos receive a push.
-  // Set up: GitHub repo → Settings → Webhooks → Payload URL: https://<your-domain>/api/webhooks/github
-  // Content type: application/json | Secret: value of GITHUB_WEBHOOK_SECRET env var
-  app.post("/api/webhooks/github",
-    (req, _res, next) => {
-      // Buffer the raw body for HMAC verification
-      let data = Buffer.alloc(0);
-      req.on('data', (chunk: Buffer) => { data = Buffer.concat([data, chunk]); });
-      req.on('end', () => { (req as any).rawBody = data; next(); });
-    },
-    async (req: Request, res: Response) => {
-      try {
-        const rawBody: Buffer = (req as any).rawBody ?? Buffer.from(JSON.stringify(req.body));
-        const sig = req.headers['x-hub-signature-256'] as string | undefined;
-        const secret = process.env.GITHUB_WEBHOOK_SECRET;
-        let verified = false;
-
-        if (secret && sig) {
-          const hmac = crypto.createHmac('sha256', secret);
-          hmac.update(rawBody);
-          const expected = `sha256=${hmac.digest('hex')}`;
-          try {
-            verified = crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(expected));
-          } catch { verified = false; }
-          if (!verified) {
-            return res.status(401).json({ error: 'Invalid webhook signature' });
-          }
-        } else {
-          // No secret configured — accept but mark as unverified (dev mode)
-          verified = false;
-        }
-
-        const eventType = req.headers['x-github-event'] as string ?? 'unknown';
-        const deliveryId = req.headers['x-github-delivery'] as string ?? crypto.randomUUID();
-        let payload: any = {};
-        try { payload = JSON.parse(rawBody.toString()); } catch { payload = req.body ?? {}; }
-
-        const repoFullName: string = payload.repository?.full_name ?? 'unknown/unknown';
-        const pusherName: string = payload.pusher?.name ?? payload.sender?.login ?? undefined;
-        const branch: string = payload.ref ? payload.ref.replace('refs/heads/', '') : undefined;
-        const commits: any[] = payload.commits ?? [];
-        const headSha: string = payload.head_commit?.id?.slice(0, 7) ?? undefined;
-
-        const event: GithubWebhookEvent = {
-          id: deliveryId,
-          event: eventType,
-          repo: repoFullName,
-          pusher: pusherName,
-          branch,
-          commitCount: commits.length || undefined,
-          headCommit: headSha,
-          timestamp: new Date().toISOString(),
-          verified,
-        };
-
-        // Store (keep last 100)
-        githubWebhookEvents.push(event);
-        if (githubWebhookEvents.length > 100) githubWebhookEvents.shift();
-
-        // Flag repos that node repos need a recheck
-        const NODE_REPOS = ['hc172808/fullnode', 'hc172808/genesis', 'hc172808/rpcnode', 'hc172808/boostnode', 'hc172808/validatornode'];
-        if (NODE_REPOS.includes(repoFullName) && eventType === 'push') {
-          githubPendingRecheck.add(repoFullName);
-          console.log(`[GitHub Webhook] Push to ${repoFullName} by ${pusherName} — NodeRepoSync recheck flagged`);
-        }
-
-        res.json({ ok: true, received: event.id });
-      } catch (err: any) {
-        console.error('[GitHub Webhook] Error:', err);
-        res.status(500).json({ error: 'Webhook processing failed' });
-      }
-    }
-  );
-
-  // Get recent GitHub webhook events (admin only)
-  app.get("/api/admin/github-webhook/events", requireAdmin, (_req, res) => {
-    res.json({
-      events: githubWebhookEvents.slice().reverse(), // newest first
-      pendingRecheck: Array.from(githubPendingRecheck),
-      webhookUrl: `${process.env.APP_URL ?? 'https://app.netlifegy.com'}/api/webhooks/github`,
-      secretConfigured: !!process.env.GITHUB_WEBHOOK_SECRET,
-    });
-  });
-
-  // Acknowledge recheck (called by NodeRepoSync after it finishes checking)
-  app.post("/api/admin/github-webhook/ack", requireAdmin, (req, res) => {
-    const { repo } = req.body;
-    if (repo) githubPendingRecheck.delete(repo);
-    else githubPendingRecheck.clear();
-    res.json({ ok: true });
   });
 
   // ── User Feature Grants ────────────────────────────────────────────────────
@@ -7137,13 +7327,13 @@ export function registerRoutes(expressApp: Express) {
     const merged = { ...existing, ...values };
     const lines = Object.entries(merged).map(([k, v]) => `${k}=${v}`);
     fs.writeFileSync(envPath, lines.join('\n') + '\n', 'utf8');
+    fs.chmodSync(envPath, 0o600);
   }
 
   const SETUP_READABLE_KEYS = [
     'APP_URL', 'DOMAIN', 'SUBDOMAIN', 'PORT', 'NODE_ENV',
     'SMTP_HOST', 'SMTP_PORT', 'SMTP_USER', 'SMTP_FROM',
     'TELEGRAM_CHAT_ID',
-    'GITHUB_WEBHOOK_SECRET',
     'SETUP_COMPLETE',
   ];
   const SETUP_SECRET_KEYS = [
@@ -7199,7 +7389,6 @@ export function registerRoutes(expressApp: Express) {
         'DATABASE_URL', 'SESSION_SECRET',
         'SMTP_HOST', 'SMTP_PORT', 'SMTP_USER', 'SMTP_PASS', 'SMTP_FROM',
         'TELEGRAM_BOT_TOKEN', 'TELEGRAM_CHAT_ID',
-        'GITHUB_WEBHOOK_SECRET',
         'VAPID_PUBLIC_KEY', 'VAPID_PRIVATE_KEY',
         'SETUP_COMPLETE',
       ]);
@@ -7382,6 +7571,9 @@ export function registerRoutes(expressApp: Express) {
   // ── Server Config (admin-editable .env vars + gyds-config.env) ────────────
   const SERVER_CONFIG_READABLE: string[] = [
     'ADMIN_WALLET', 'FOUNDER_WALLET', 'REWARD_ADDRESS',
+    'GYDS_TREASURY_FOUNDER_ADDRESS', 'GYDS_TREASURY_MINING_POOL_ADDRESS',
+    'GYDS_TREASURY_LIQUIDITY_POOL_ADDRESS', 'GYDS_TREASURY_STAKING_REWARDS_ADDRESS',
+    'GYDS_TREASURY_DEVELOPMENT_FUND_ADDRESS', 'GYDS_TREASURY_TEAM_ADDRESS',
     'VITE_HCAPTCHA_SITE_KEY',
     'TELEGRAM_CHAT_ID',
     'SMTP_HOST', 'SMTP_PORT', 'SMTP_USER', 'SMTP_FROM',
@@ -7458,11 +7650,33 @@ export function registerRoutes(expressApp: Express) {
         'GYDS_SWAP_ROUTER_ADDRESS', 'GYDS_SWAP_FARM_ADDRESS',
         'GYDS_USDT_TOKEN_ADDRESS', 'GYDS_GYD_TOKEN_ADDRESS',
       ];
+      const treasuryAddressKeys = [
+        'GYDS_TREASURY_FOUNDER_ADDRESS',
+        'GYDS_TREASURY_MINING_POOL_ADDRESS',
+        'GYDS_TREASURY_LIQUIDITY_POOL_ADDRESS',
+        'GYDS_TREASURY_STAKING_REWARDS_ADDRESS',
+        'GYDS_TREASURY_DEVELOPMENT_FUND_ADDRESS',
+        'GYDS_TREASURY_TEAM_ADDRESS',
+      ];
       for (const key of contractAddressKeys) {
         const value = toSave[key];
         if (value && !/^0x[a-fA-F0-9]{40}$/.test(value)) {
           return res.status(400).json({ error: `${key} must be a valid EVM contract address.` });
         }
+      }
+      const treasuryRecipients = new Map<string, string>();
+      for (const key of treasuryAddressKeys) {
+        const value = toSave[key];
+        if (!value) continue;
+        if (!/^0x[a-fA-F0-9]{40}$/.test(value)) {
+          return res.status(400).json({ error: `${key} must be a valid EVM wallet address.` });
+        }
+        const normalized = value.toLowerCase();
+        const previous = treasuryRecipients.get(normalized);
+        if (previous) {
+          return res.status(400).json({ error: `${key} must be different from ${previous}.` });
+        }
+        treasuryRecipients.set(normalized, key);
       }
 
       // Write to .env
@@ -7508,6 +7722,7 @@ export function registerRoutes(expressApp: Express) {
         ...Object.entries(gydsConf).map(([k, v]) => `${k}=${v}`),
       ];
       fs.writeFileSync(configPath, gydsLines.join('\n') + '\n', 'utf8');
+      fs.chmodSync(configPath, 0o600);
 
       // Try PM2 restart
       let restarted = false;

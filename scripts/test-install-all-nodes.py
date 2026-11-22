@@ -24,10 +24,22 @@ def make_fixture(root: Path) -> tuple[Path, Path, dict[str, str]]:
         installer_text.replace(ROOT_GUARD, ": # bypass root-only guard in isolated mock test")
     )
     (scripts / "node-profile.sh").write_text("# test dependency\n")
+    (scripts / "node-network.sh").write_text(
+        "node_network_resolve_p2p_host() {\n"
+        "  GYDS_P2P_ADVERTISE_HOST=\"${GYDS_P2P_ADVERTISE_HOST:-203.0.113.10}\"\n"
+        "  export GYDS_P2P_ADVERTISE_HOST\n"
+        "}\n"
+        "node_network_allow_p2p_tcp() { :; }\n"
+    )
     (scripts / "install-fullnode.sh").write_text(
         "#!/usr/bin/env bash\n"
         "printf 'MOCK_ROLE=%s\\n' \"${NODE_ROLE:-missing}\"\n"
         "if [[ \"${NODE_ROLE:-}\" == full && \"${FAIL_FULL:-0}\" == 1 ]]; then exit 7; fi\n"
+        "exit 0\n"
+    )
+    (scripts / "install-rpcnode.sh").write_text(
+        "#!/usr/bin/env bash\n"
+        "printf 'MOCK_ROLE=rpc\\n'\n"
         "exit 0\n"
     )
     (scripts / "install-bootnode.sh").write_text("echo MOCK_ROLE=bootnode\n")
@@ -81,7 +93,7 @@ def main() -> int:
             print("FAIL: all-mode did not continue with the fullnode after role skips")
             print(result.stdout)
             return 1
-        if "bootnode: source does not include cmd/bootnode" not in result.stdout:
+        if "bootnode: bundled source is missing" not in result.stdout:
             print("FAIL: unsupported bootnode was not recorded as skipped")
             print(result.stdout)
             return 1

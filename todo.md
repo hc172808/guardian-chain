@@ -1,11 +1,20 @@
 # ChainCore — Developer TODO
 
-> Last updated: 2026-10-09  
+> Last updated: 2026-11-20  
 > Stack: Vite+React+TS frontend · Express+Drizzle backend · PostgreSQL · Chain ID 198282 · Domain: app.netlifegy.com
 
 ---
 
+## Progress Tracking Rules
+- Keep this file as the central development progress record.
+- Mark completed tasks `[x]`, unfinished tasks `[ ]`, and blocked tasks `[!]` with an explanation.
+- Update this file after each completed development task.
+- When resuming development, read this file and continue from the first unfinished task.
+
 ## ✅ Completed
+
+### Oracle Data
+- [x] **Automatic oracle price updates** — Provision standard feeds; poll CoinGecko every minute for BTC/ETH; reject stale or invalid responses; expose provider/freshness status; block manual price entry/feed creation; return GYD/GYDS as unavailable until a verified token-specific source exists. Proxy `/v1` through the dev preview.
 
 ### Core Infrastructure
 - [x] Vite + React + TypeScript SPA (port 5000 dev)
@@ -123,7 +132,7 @@
 - [x] **Create a safe Go fullnode installer** — scope is node-only; `public/scripts/install-fullnode-service.sh` verifies the canonical origin, tests/builds before updating, fast-forwards only, preserves existing service/data, and rolls back the prior binary if startup fails.
   - [x] Keep the dashboard application, database, firewall, and Nginx untouched; new-service RPC/dashboard bind to localhost through build-worktree-only hardening, while existing listener settings stay unchanged.
   - [x] Add installer safety checks to `scripts/test-scripts.sh`.
-- [x] **Pull the canonical fullnode before Go feature work** — verified `hc172808/fullnode` was current and recorded the standing rule; never treat `fullnode-repull` as canonical (`guardian-chain` origin).
+- [x] **Pull the app repository before local node work** — the former separate fullnode-repository workflow is superseded; node source now stays in local project bundles, with future repository criteria in `nodes-requirements.md`.
 
 - [x] **Real SMTP email verification** — Nodemailer delivery is wired through `server/email.ts` and the SMTP settings are available in Admin → Server Config. Without `SMTP_HOST`, development safely logs the message instead.
 - [ ] **Production Geth node** — genesis.json is correct; deploy a real Geth binary on a VPS, run `geth init genesis.json`, and peer the test nodes to the live network.

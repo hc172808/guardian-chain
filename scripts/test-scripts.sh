@@ -254,6 +254,30 @@ check_contains "$REPO_ROOT/public/scripts/install-bootnode.sh" "require_mainnet_
 check_contains "$REPO_ROOT/public/scripts/install-bootnode.sh" "GYDS_GENESIS_HASH" "bootnode hash comes from explicit config"
 check_contains "$REPO_ROOT/public/scripts/install-bootnode.sh" "--config=\${CONFIG_FILE}" "bootnode systemd uses its generated config"
 check_contains "$REPO_ROOT/public/scripts/install-bootnode.sh" "--genesis-hash=\${GENESIS_HASH}" "bootnode passes the genesis hash"
+check_contains "$REPO_ROOT/public/scripts/ensure-api-boot.sh" 'ExecStart=${PM2_BIN} resurrect' "dashboard PM2 process list restores at boot"
+check_contains "$REPO_ROOT/public/scripts/ensure-api-boot.sh" "systemctl enable" "dashboard API boot service is enabled"
+check_contains "$REPO_ROOT/public/scripts/ensure-api-boot.sh" "systemctl is-active" "dashboard API boot service is verified"
+check_contains "$REPO_ROOT/public/scripts/deploy-dashboard.sh" "ensure-api-boot.sh" "dashboard deployment configures API boot startup"
+check_contains "$REPO_ROOT/public/scripts/setup-server.sh" "ensure-api-boot.sh" "server setup configures API boot startup"
+check_contains "$REPO_ROOT/public/scripts/gyds-update.sh" "pm2_as_app_user" "safe updates control PM2 as the app owner"
+check_contains "$REPO_ROOT/public/scripts/gyds-update.sh" "ensure-api-boot.sh" "safe updates repair API boot startup"
+check_no_pattern "$REPO_ROOT/public/scripts/deploy-dashboard.sh" "pm2 startup systemd.*tail -1" "unchecked PM2 startup pipeline"
+check_no_pattern "$REPO_ROOT/public/scripts/setup-server.sh" "pm2 startup systemd.*tail -1" "unchecked PM2 startup pipeline"
+check_contains "$REPO_ROOT/public/scripts/install-litenode.sh" "loginctl enable-linger" "lite-node user service is configured for boot"
+check_contains "$REPO_ROOT/public/scripts/install-litenode.sh" "default.target.wants/gyds-litenode.service" "lite-node user unit is enabled for the default target"
+check_contains "$REPO_ROOT/public/scripts/install-all-nodes.sh" "loginctl enable-linger" "bulk lite-node install enables boot startup"
+check_contains "$REPO_ROOT/public/scripts/uninstall-node.sh" "Type UNINSTALL to continue" "node uninstall requires explicit confirmation"
+check_contains "$REPO_ROOT/public/scripts/uninstall-node.sh" "chain data, validator keys, wallets" "node uninstall preserves node data"
+check_no_pattern "$REPO_ROOT/public/scripts/uninstall-node.sh" "rm -rf" "recursive node-data deletion"
+if output="$(bash "$REPO_ROOT/public/scripts/uninstall-node.sh" --dry-run fullnode rpcnode 2>&1)"; then
+  if [[ "$output" == *"gyds-fullnode.service"* && "$output" == *"gyds-rpcnode.service"* && "$output" == *"chain data, wallets, validator keys, configs, and logs are not removed"* ]]; then
+    pass "Node uninstaller dry-run lists selected services and preserves data"
+  else
+    fail "Node uninstaller dry-run did not show the expected safe plan: $output"
+  fi
+else
+  fail "Node uninstaller dry-run failed: $output"
+fi
 if output="$(CHAIN_ID=198282 GYDS_GENESIS_HASH= GYDS_CONF=/dev/null bash "$REPO_ROOT/public/scripts/install-bootnode.sh" 2>&1)"; then
   fail "Bootnode installer accepted a missing mainnet genesis hash"
 elif [[ "$output" == *"verified mainnet genesis hash is required"* ]]; then
@@ -298,20 +322,63 @@ check_contains "$REPO_ROOT/public/scripts/setup-server.sh" "cron" "fresh server 
 check_contains "$REPO_ROOT/server/routes.ts" 'app.get("/api/health/db"' "dedicated database health endpoint"
 
 echo ""
-echo -e "${BOLD}[ 7a ] Canonical node source and mode checks${NC}"
+echo -e "${BOLD}[ 7a ] Local node source and mode checks${NC}"
 # ═════════════════════════════════════════════════════════════════════════════
-for s in \
-  "$REPO_ROOT/public/scripts/install-node.sh" \
-  "$REPO_ROOT/public/scripts/install-localnode.sh" \
-  "$REPO_ROOT/public/scripts/install-termux.sh" \
-  "$SCRIPT_DIR/setup-ubuntu-server.sh"; do
-  check_contains "$s" "github.com/hc172808/fullnode.git" "canonical fullnode source"
+for spec in \
+  "fullnode|install-fullnode.sh|github.com/gydschain/fullnode" \
+  "rpcnode|install-rpcnode.sh|github.com/gydschain/rpcnode" \
+  "litenode|install-litenode.sh|github.com/gydschain/litenode" \
+  "boostnode|install-boostnode.sh|github.com/gydschain/boostnode" \
+  "genesis|install-genesis.sh|github.com/gydschain/genesis" \
+  "validatornode|install-validatornode.sh|github.com/gydschain/validatornode"; do
+  IFS='|' read -r role installer module <<< "$spec"
+  check_contains "$REPO_ROOT/public/scripts/$installer" "node-fixes/$role" "$role installer uses its bundled source"
+  check_contains "$REPO_ROOT/node-fixes/$role/go.mod" "$module" "$role local Go module"
 done
-check_contains "$REPO_ROOT/public/scripts/install-localnode.sh" "github.com/gydschain/fullnode" "canonical module validation"
-check_contains "$REPO_ROOT/public/scripts/install-termux.sh" "github.com/gydschain/fullnode" "canonical module validation"
-check_contains "$SCRIPT_DIR/setup-ubuntu-server.sh" "github.com/gydschain/fullnode" "canonical module validation"
-check_contains "$REPO_ROOT/public/scripts/install-fullnode-service.sh" "https://github.com/hc172808/fullnode.git" "canonical fullnode installer source"
-check_contains "$REPO_ROOT/public/scripts/install-fullnode-service.sh" "git_app merge --ff-only" "fast-forward-only source update"
+check_contains "$REPO_ROOT/public/scripts/install-bootnode.sh" "public/blockchain-go" "bootnode installer uses bundled source"
+check_contains "$REPO_ROOT/public/scripts/install-rpcnode.sh" "198282)" "RPC installer accepts mainnet chain ID"
+check_contains "$REPO_ROOT/public/scripts/install-rpcnode.sh" "198281)" "RPC installer accepts testnet chain ID"
+check_contains "$REPO_ROOT/public/scripts/install-rpcnode.sh" "Unrecognized chain ID" "RPC installer rejects unknown chain IDs clearly"
+check_contains "$REPO_ROOT/node-fixes/rpcnode/rpc/server.go" 'fmt.Sprintf("0x%x", s.chainID)' "RPC endpoint reports configured chain ID"
+check_contains "$REPO_ROOT/node-fixes/rpcnode/rpc/server.go" 'strconv.FormatInt(s.chainID, 10)' "RPC net_version reports configured chain ID"
+for installer in install-fullnode.sh install-rpcnode.sh install-boostnode.sh install-validatornode.sh install-genesis.sh install-litenode.sh; do
+  check_contains "$REPO_ROOT/public/scripts/$installer" "node_network_resolve_p2p_host" "$installer resolves the advertised P2P host"
+done
+check_contains "$REPO_ROOT/public/scripts/node-network.sh" 'node_network_allow_p2p_tcp' "shared firewall helper opens P2P TCP"
+check_contains "$REPO_ROOT/public/scripts/install-litenode.sh" 'LITE_P2P_PORT=' "lite installer passes its actual P2P setting"
+check_contains "$REPO_ROOT/public/scripts/install-all-nodes.sh" 'LITE_RPC_ENDPOINTS=' "multi-node lite install uses an RPC sync source"
+check_contains "$REPO_ROOT/node-fixes/litenode/main.go" 'nodep2p.NewListener' "lite node starts its P2P listener"
+check_contains "$REPO_ROOT/node-fixes/fullnode/rpc/server.go" 'host = "127.0.0.1"' "fullnode RPC defaults to loopback"
+check_contains "$REPO_ROOT/node-fixes/validatornode/rpc/server.go" 'host = "127.0.0.1"' "validator RPC defaults to loopback"
+check_contains "$REPO_ROOT/public/scripts/install-rpcnode.sh" 'proxy_pass         http://127.0.0.1:${RPC_PORT};' "RPC node WS proxy uses the shared RPC listener"
+check_contains "$REPO_ROOT/public/scripts/install-validatornode.sh" 'proxy_pass         http://127.0.0.1:${RPC_PORT};' "validator WS proxy uses the shared RPC listener"
+check_no_pattern "$REPO_ROOT/public/scripts/install-validatornode.sh" 'ufw --force reset' "validator installer preserves existing firewall policy"
+check_no_pattern "$REPO_ROOT/public/scripts/install-fullnode.sh" 'ufw --force reset' "fullnode installer preserves existing firewall policy"
+check_contains "$REPO_ROOT/public/scripts/install-node.sh" 'install-fullnode.sh' "universal fullnode install uses the shared fullnode installer"
+check_contains "$REPO_ROOT/src/components/admin/NodeInstaller.tsx" "raw.githubusercontent.com/hc172808/guardian-chain/main/public/scripts" "admin installer fetches scripts from the project GitHub path"
+check_contains "$REPO_ROOT/src/components/admin/NodeInstaller.tsx" "fetch_node_script" "admin installer downloads scripts before running them"
+check_contains "$REPO_ROOT/src/components/admin/NodeInstaller.tsx" 'fetch_node_script node-network.sh' "admin installer fetches the shared network helper"
+check_contains "$REPO_ROOT/src/components/admin/NodeInstaller.tsx" "GitHub unavailable; using local" "admin installer falls back to local scripts"
+check_contains "$REPO_ROOT/src/components/admin/NodeInstaller.tsx" 'bash "$SCRIPT_PATH"' "admin installer runs the downloaded or fallback script"
+check_contains "$REPO_ROOT/src/components/admin/NodeInstaller.tsx" "uninstall-node.sh" "admin installer offers node uninstallation"
+if grep -Eq 'github\.com/hc172808/(fullnode|genesis|rpcnode|boostnode|litenode|validatornode|bootnode)(\.git)?' \
+  "$REPO_ROOT"/public/scripts/install-*.sh; then
+  fail "Node installers reference separate remote node repositories"
+else
+  pass "Node installers do not reference separate remote node repositories"
+fi
+check_no_pattern "$REPO_ROOT/src/components/admin/NodeInstaller.tsx" "NodeRepoSync" "node repository sync UI"
+check_no_pattern "$REPO_ROOT/src/pages/Admin.tsx" "NodeRepoSync" "node repository sync UI"
+check_no_pattern "$REPO_ROOT/server/routes.ts" "/api/webhooks/github" "node repository webhook endpoint"
+check_no_pattern "$REPO_ROOT/src/pages/Setup.tsx" "GITHUB_WEBHOOK_SECRET" "node repository webhook setup"
+check_contains "$REPO_ROOT/shared/schema.ts" 'isPublic: boolean("is_public")' "profile privacy schema column"
+check_contains "$REPO_ROOT/server/startup-migrate.ts" "ALTER TABLE profiles ADD COLUMN IF NOT EXISTS is_public" "profile privacy startup migration"
+check_contains "$REPO_ROOT/server/routes.ts" 'UPDATE profiles SET is_public=\$1, updated_at=NOW() WHERE user_id=\$2' "profile privacy updates do not require a unique index"
+check_contains "$REPO_ROOT/server/routes.ts" "INSERT INTO profiles (user_id, is_public)" "profile privacy creates a missing profile"
+check_contains "$REPO_ROOT/public/scripts/install-fullnode-service.sh" "prepare_local_source()" "fullnode installer uses the checked-out source"
+check_contains "$REPO_ROOT/public/scripts/install-fullnode-service.sh" "Using local project source" "fullnode installer identifies local source"
+check_no_pattern "$REPO_ROOT/public/scripts/install-fullnode-service.sh" "git clone" "remote node repository clone"
+check_no_pattern "$REPO_ROOT/public/scripts/install-fullnode-service.sh" "git pull" "remote node repository pull"
 check_contains "$REPO_ROOT/public/scripts/install-fullnode-service.sh" "test ./..." "installer tests source before replacing binary"
 check_contains "$REPO_ROOT/public/scripts/install-fullnode-service.sh" "SetLoopbackOnly()" "fresh fullnode listeners bind to loopback"
 check_contains "$REPO_ROOT/public/scripts/install-fullnode-service.sh" "Existing native service found; its current listener binding will be preserved." "existing service binding is preserved"
@@ -387,11 +454,11 @@ check_no_pattern "$REPO_ROOT/public/scripts/install-localnode.sh" "public/blockc
 check_no_pattern "$REPO_ROOT/public/scripts/install-termux.sh" "public/blockchain-go" "legacy blockchain-go source"
 check_no_pattern "$SCRIPT_DIR/setup-ubuntu-server.sh" "public/blockchain-go" "legacy blockchain-go source"
 if output="$(bash "$REPO_ROOT/public/scripts/install-node.sh" bootnode 2>&1)"; then
-  fail "Universal installer accepted unsupported bootnode mode"
-elif [[ "$output" == *"not implemented"* ]]; then
-  pass "Universal installer rejects unsupported bootnode mode before setup"
+  fail "Universal bootnode installer unexpectedly completed without configuration"
+elif [[ "$output" == *"verified mainnet genesis hash is required"* ]]; then
+  pass "Universal installer dispatches bootnode to its local hash preflight"
 else
-  fail "Universal installer bootnode rejection was unclear: $output"
+  fail "Universal bootnode installer did not reach its local preflight: $output"
 fi
 if output="$(NODE_TYPE=validator bash "$REPO_ROOT/public/scripts/install-localnode.sh" 2>&1)"; then
   fail "Local-network installer accepted validator mode"

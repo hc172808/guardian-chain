@@ -1,4 +1,4 @@
-modules = ["nodejs-20", "go-1.21", "bash", "python-base-3.13", "postgresql-16"]
+modules = ["nodejs-20", "bash", "web", "postgresql-16", "python-base-3.13", "go-1.25"]
 [agent]
 expertMode = true
 integrations = ["javascript_database:1.0.0"]
@@ -51,27 +51,21 @@ externalPort = 3001
 
 [[ports]]
 localPort = 8545
-externalPort = 8000
-exposeLocalhost = true
+externalPort = 8008
 
 [[ports]]
 localPort = 8555
-externalPort = 8008
+externalPort = 8080
 exposeLocalhost = true
 
 [[ports]]
 localPort = 8565
-externalPort = 8080
+externalPort = 3002
 exposeLocalhost = true
 
 [[ports]]
 localPort = 8585
 externalPort = 8099
-exposeLocalhost = true
-
-[[ports]]
-localPort = 8590
-externalPort = 9000
 exposeLocalhost = true
 
 [[ports]]
@@ -81,31 +75,42 @@ exposeLocalhost = true
 
 [[ports]]
 localPort = 8600
-externalPort = 5173
+externalPort = 5000
+exposeLocalhost = true
 
 [[ports]]
 localPort = 8601
-externalPort = 3002
+externalPort = 3003
+exposeLocalhost = true
 
 [[ports]]
 localPort = 8602
-externalPort = 5000
+externalPort = 4200
+exposeLocalhost = true
 
 [[ports]]
 localPort = 8603
-externalPort = 3003
+externalPort = 5173
+exposeLocalhost = true
 
 [[ports]]
 localPort = 8604
-externalPort = 4200
+externalPort = 6000
+exposeLocalhost = true
 
 [[ports]]
 localPort = 8605
-externalPort = 6000
+externalPort = 6800
+exposeLocalhost = true
 
 [[ports]]
 localPort = 8606
-externalPort = 6800
+externalPort = 8000
+exposeLocalhost = true
+
+[[ports]]
+localPort = 8651
+externalPort = 9000
 
 
 

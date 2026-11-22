@@ -13,7 +13,7 @@
 #
 #  Optional env overrides:
 #    NODE_TYPE=fullnode            default; also: litenode, rpc
-#    REPO_URL=https://...          override the canonical fullnode source repo
+#    SRC_DIR=/path/to/node-fixes/fullnode  override the bundled local source
 #    GYDS_BOOTSTRAP_NODES=host:30303[,host:30303...]
 #    CHAIN_ID=198282                mainnet; testnet=198281
 #    Validator setup remains on scripts/setup-validator-node.sh until the
@@ -37,9 +37,17 @@ CHAIN_ID="${CHAIN_ID:-198282}"
 BLOCK_TIME="${BLOCK_TIME:-120}"
 BOOTSTRAP_NODES="${GYDS_BOOTSTRAP_NODES:-}"
 
-REPO_URL="${REPO_URL:-https://github.com/hc172808/fullnode.git}"
-REPO_DIR="${REPO_DIR:-/opt/gyds-fullnode}"
-SRC_DIR="${SRC_DIR:-}"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+source "$SCRIPT_DIR/node-network.sh"
+PROJECT_ROOT="${PROJECT_ROOT:-}"
+if [[ -z "$PROJECT_ROOT" ]]; then
+  if [[ -f "$SCRIPT_DIR/../../node-fixes/fullnode/go.mod" ]]; then
+    PROJECT_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
+  else
+    PROJECT_ROOT="/var/www/gydschain"
+  fi
+fi
+SRC_DIR="${SRC_DIR:-${PROJECT_ROOT}/node-fixes/fullnode}"
 DATA_DIR="${GYDS_DATA_DIR:-${GYDS_HOME}/data-fullnode}"
 
 DASHBOARD_DIR="${DASHBOARD_DIR:-/var/www/gydschain}"
@@ -96,6 +104,9 @@ echo -e "${NC}"
 # Detect local IP early (used throughout)
 LOCAL_IP="$(hostname -I | awk '{print $1}')"
 [[ -n "$LOCAL_IP" ]] || { err "Could not detect local IP. Check network interface."; exit 1; }
+GYDS_P2P_ADVERTISE_HOST="${GYDS_P2P_ADVERTISE_HOST:-$LOCAL_IP}"
+node_network_resolve_p2p_host || { err "Invalid P2P advertised address."; exit 1; }
+LAN_CIDR="${LAN_CIDR:-192.168.0.0/16}"
 log "Detected local IP: ${LOCAL_IP}"
 
 # ── Step 1: System packages ───────────────────────────────────────────────────
@@ -120,30 +131,14 @@ else
 fi
 export PATH="/usr/local/go/bin:${PATH}"
 
-# ── Step 3: Source code ───────────────────────────────────────────────────────
+# ── Step 3: Local source code ─────────────────────────────────────────────────
 step "3/8  Source code"
-if [[ -z "$SRC_DIR" ]]; then
-  if [[ -d "${REPO_DIR}/.git" ]]; then
-    ORIGIN_URL="$(git -C "$REPO_DIR" remote get-url origin 2>/dev/null || true)"
-    if [[ -z "$ORIGIN_URL" || "${ORIGIN_URL%.git}" != "${REPO_URL%.git}" ]]; then
-      err "Existing checkout at ${REPO_DIR} does not match ${REPO_URL}; refusing to build from another repository."
-      exit 1
-    fi
-    log "Canonical repo exists at ${REPO_DIR} — fast-forwarding main..."
-    git -C "${REPO_DIR}" pull --ff-only origin main
-  else
-    log "Cloning canonical fullnode source from ${REPO_URL}..."
-    git clone --depth=1 --branch main "${REPO_URL}" "${REPO_DIR}"
-  fi
-  SRC_DIR="$REPO_DIR"
-fi
-
-if [[ ! -f "${SRC_DIR}/go.mod" ]] || ! grep -Eq '^module[[:space:]]+github\.com/gydschain/fullnode([[:space:]]|$)' "${SRC_DIR}/go.mod"; then
-  err "Expected the canonical module github.com/gydschain/fullnode at ${SRC_DIR}."
-  err "Set SRC_DIR only to a checkout of https://github.com/hc172808/fullnode.git."
+if [[ ! -f "${SRC_DIR}/go.mod" ]] || ! grep -Fqx 'module github.com/gydschain/fullnode' "${SRC_DIR}/go.mod"; then
+  err "Expected the bundled local module github.com/gydschain/fullnode at ${SRC_DIR}."
+  err "Set PROJECT_ROOT to the checked-out project or SRC_DIR to node-fixes/fullnode."
   exit 1
 fi
-log "Source: ${SRC_DIR}"
+log "Local source: ${SRC_DIR}"
 if [[ "$NODE_MODE" != "rpc" && -z "$BOOTSTRAP_NODES" ]]; then
   warn "No bootstrap peers configured. The node will run isolated until GYDS_BOOTSTRAP_NODES is set."
 fi
@@ -183,6 +178,7 @@ GYDS_CHAIN_ID=${CHAIN_ID}
 GYDS_RPC_HOST=127.0.0.1
 GYDS_RPC_PORT=${RPC_PORT}
 GYDS_P2P_PORT=${P2P_PORT}
+GYDS_P2P_ADVERTISE_HOST=${GYDS_P2P_ADVERTISE_HOST}
 GYDS_DASHBOARD_PORT=5000
 GYDS_BLOCK_TIME=${BLOCK_TIME}
 GYDS_DATA_DIR=${DATA_DIR}
@@ -242,7 +238,7 @@ server {
 
     # Proxy RPC requests so the dashboard can reach the node
     location /rpc {
-        proxy_pass http://127.0.0.1:${RPC_PORT};
+        proxy_pass http://127.0.0.1:${RPC_PORT}/;
         proxy_set_header Host \$host;
         proxy_set_header X-Real-IP \$remote_addr;
         proxy_http_version 1.1;
@@ -250,7 +246,7 @@ server {
 
     # Proxy WebSocket endpoint
     location /ws {
-        proxy_pass http://127.0.0.1:${RPC_PORT}/api/ws;
+        proxy_pass http://127.0.0.1:${RPC_PORT};
         proxy_http_version 1.1;
         proxy_set_header Upgrade \$http_upgrade;
         proxy_set_header Connection "upgrade";
@@ -275,17 +271,10 @@ log "nginx: serving dashboard at http://${LOCAL_IP}"
 
 # ── Firewall (UFW) — LAN-only access ─────────────────────────────────────────
 log "Configuring firewall..."
-ufw --force enable
-ufw default deny incoming
-ufw default allow outgoing
-ufw allow ssh
-ufw allow 80/tcp     comment 'HTTP dashboard (local network)'
-ufw allow "${RPC_PORT}/tcp"  comment 'GYDS RPC (local network)'
-ufw allow "${P2P_PORT}/tcp"  comment 'GYDS P2P'
-ufw allow "${P2P_PORT}/udp"  comment 'GYDS P2P'
-# Restrict RPC to LAN subnet only (adjust to match your network)
-LAN_CIDR="${LAN_CIDR:-192.168.0.0/16}"
-ufw allow from "${LAN_CIDR}" to any port "${RPC_PORT}" comment 'RPC LAN only'
+if command -v ufw &>/dev/null; then
+  ufw allow from "${LAN_CIDR}" to any port 80 proto tcp comment 'GYDS dashboard LAN only'
+  ufw allow from "${LAN_CIDR}" to any port "${P2P_PORT}" proto tcp comment 'GYDS P2P LAN'
+fi
 
 # ── Logrotate ─────────────────────────────────────────────────────────────────
 cat > "/etc/logrotate.d/gydschain" <<EOF
@@ -322,9 +311,9 @@ cat <<EOF
 
   ── Access (local network) ───────────────────────────────────────────────
   Dashboard:     http://${LOCAL_IP}
-  RPC:           http://${LOCAL_IP}:${RPC_PORT}
-  WebSocket:     ws://${LOCAL_IP}/ws (proxied to RPC /api/ws)
-  P2P:           ${LOCAL_IP}:${P2P_PORT}
+  RPC:           http://${LOCAL_IP}/rpc (LAN proxy; raw RPC port remains private)
+  WebSocket:     ws://${LOCAL_IP}/ws
+  P2P:           tcp://${GYDS_P2P_ADVERTISE_HOST}:${P2P_PORT} (LAN firewall rule)
 
   ── Service management ───────────────────────────────────────────────────
   systemctl status ${SERVICE_NAME}
@@ -351,4 +340,7 @@ cat <<EOF
   Once the tunnel is running your dashboard will be available at
   https://<your-hostname> without any changes to this server.
 EOF
+
+node_network_report_tcp_listener "$P2P_PORT"
+node_network_report_p2p "$P2P_PORT"
 echo ""
