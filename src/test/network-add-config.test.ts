@@ -82,4 +82,31 @@ describe('wallet_addEthereumChain network configuration', () => {
 
     expect(request).not.toHaveBeenCalled();
   });
+
+  it('explains when the RPC check passes but the wallet rejects adding the chain', async () => {
+    const request = vi.fn().mockRejectedValue({
+      code: -32603,
+      message: 'Unrecognized chain ID',
+    });
+    Object.defineProperty(window, 'ethereum', {
+      configurable: true,
+      value: { request },
+    });
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({ jsonrpc: '2.0', result: '0x3068a', id: 1 }),
+    }));
+
+    await expect(addNetworkToWallet('mainnet')).rejects.toThrow(
+      'The RPC returned the expected chain ID 198282, but your wallet rejected adding GYDS Network',
+    );
+
+    expect(request).toHaveBeenCalledWith({
+      method: 'wallet_addEthereumChain',
+      params: [expect.objectContaining({
+        chainId: '0x3068a',
+        rpcUrls: [NETWORK_BY_KIND.mainnet.rpcUrls.primary],
+      })],
+    });
+  });
 });

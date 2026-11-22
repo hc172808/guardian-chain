@@ -295,8 +295,8 @@ export const addNetworkToWallet = async (kind: NetworkKind = 'mainnet'): Promise
     const msg = (error as any)?.data?.message || error?.message || 'Failed to add network';
     if (/unrecognized chain id/i.test(String(msg))) {
       throw new Error(
-        `Your wallet rejected ${params.chainName} (${BigInt(params.chainId).toString()}, ${params.chainId}). ` +
-        `Its RPC must return this chain ID at ${params.rpcUrls[0]}. If it still rejects the chain, add it manually from the network details below.`,
+        `The RPC returned the expected chain ID ${BigInt(params.chainId).toString()}, but your wallet rejected adding ${params.chainName}. ` +
+        `If GYDS Network is already saved, update its RPC URL to ${params.rpcUrls[0]} or switch to it. Otherwise, add it manually.`,
       );
     }
     throw new Error(msg);
