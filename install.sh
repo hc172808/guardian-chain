@@ -209,10 +209,12 @@ case "$MODE" in
   requirements) require_script "requirements.sh" >/dev/null ;;
   dashboard)
     require_script "requirements.sh" >/dev/null
-    require_script "deploy-dashboard.sh" >/dev/null ;;
+    require_script "deploy-dashboard.sh" >/dev/null
+    require_script "env-file.sh" >/dev/null ;;
   all)
     require_script "requirements.sh" >/dev/null
     require_script "deploy-dashboard.sh" >/dev/null
+    require_script "env-file.sh" >/dev/null
     require_script "install-all-nodes.sh" >/dev/null ;;
   fullnode|litenode|validator|rpc|bootnode|genesis)
     require_script "requirements.sh" >/dev/null

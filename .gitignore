@@ -1,6 +1,6 @@
-# Environment secrets — never commit real .env
+# Environment secrets — never commit real .env; .env.example is safe to commit
 .env
-# .env.template IS committed so teammates can copy it
+# .env.template and .env.example are committed templates
 
 # Logs
 logs

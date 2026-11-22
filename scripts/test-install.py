@@ -108,6 +108,7 @@ class InstallerTests(unittest.TestCase):
     def test_dashboard_runs_both_children(self):
         self.stub("requirements.sh")
         self.stub("deploy-dashboard.sh")
+        self.stub("env-file.sh")
         result = self.run_install("--dashboard")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.events.read_text().splitlines(), [
@@ -126,6 +127,7 @@ class InstallerTests(unittest.TestCase):
     def test_all_preflight_before_any_child(self):
         self.stub("requirements.sh")
         self.stub("deploy-dashboard.sh")
+        self.stub("env-file.sh")
         result = self.run_install("--all")
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("install-all-nodes.sh", result.stderr)
@@ -134,6 +136,7 @@ class InstallerTests(unittest.TestCase):
     def test_child_failure_stops_success_notice(self):
         self.stub("requirements.sh", status=17)
         self.stub("deploy-dashboard.sh")
+        self.stub("env-file.sh")
         result = self.run_install("--dashboard")
         self.assertEqual(result.returncode, 17)
         self.assertIn("Installation failed during dashboard", result.stderr)
@@ -145,6 +148,60 @@ class InstallerTests(unittest.TestCase):
         result = self.run_install("--redeploy")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.events.read_text(), "gyds-update.sh|1|\n")
+
+    def test_env_helpers_copy_and_merge_without_overwriting_existing_values(self):
+        helper = ROOT / "public/scripts/env-file.sh"
+        example = self.root / ".env.example"
+        env_file = self.root / ".env"
+        example.write_text("NODE_ENV=production\nPORT=5001\nDATABASE_URL=\n")
+        env_file.write_text(
+            "DATABASE_URL=postgresql://preserved@localhost/gyds\n"
+            "CUSTOM_SETTING=keep-me\n"
+        )
+        command = """
+set -euo pipefail
+source "$1"
+env_file_initialize "$2" "$3"
+env_file_merge_missing "$2" "$3"
+env_file_set "$2" APP_URL "$4"
+env_file_load_unset "$2"
+[[ "$DATABASE_URL" == "postgresql://preserved@localhost/gyds" ]]
+[[ "$NODE_ENV" == "production" ]]
+[[ "$PORT" == "5001" ]]
+"""
+        result = subprocess.run(
+            [
+                shutil.which("bash"), "-c", command, "env-file-test",
+                str(helper), str(env_file), str(example),
+                "https://example.invalid/path?x=a&y=b#fragment",
+            ],
+            env={"PATH": "/usr/bin:/bin"},
+            capture_output=True, text=True, timeout=10,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        merged = env_file.read_text()
+        self.assertIn("DATABASE_URL=postgresql://preserved@localhost/gyds", merged)
+        self.assertIn("CUSTOM_SETTING=keep-me", merged)
+        self.assertIn("APP_URL=https://example.invalid/path?x=a&y=b#fragment", merged)
+        self.assertEqual(env_file.stat().st_mode & 0o777, 0o600)
+
+    def test_env_helper_copies_example_only_when_env_is_missing(self):
+        helper = ROOT / "public/scripts/env-file.sh"
+        example = self.root / ".env.example"
+        env_file = self.root / ".env"
+        example.write_text("NODE_ENV=production\n")
+        result = subprocess.run(
+            [
+                shutil.which("bash"), "-c",
+                'set -euo pipefail; source "$1"; env_file_initialize "$2" "$3"',
+                "env-file-test", str(helper), str(env_file), str(example),
+            ],
+            env={"PATH": "/usr/bin:/bin"},
+            capture_output=True, text=True, timeout=10,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(env_file.read_text(), "NODE_ENV=production\n")
+        self.assertEqual(env_file.stat().st_mode & 0o777, 0o600)
 
     def test_migration_safety_checker_protects_user_identity(self):
         checker = ROOT / "public/scripts/check-migration-identity-safety.py"

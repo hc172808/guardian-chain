@@ -16,6 +16,9 @@
 # ╚══════════════════════════════════════════════════════════════════════════╝
 set -euo pipefail
 
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+source "${SCRIPT_DIR}/env-file.sh"
+
 RED='\033[0;31m'; GREEN='\033[0;32m'; YELLOW='\033[1;33m'; CYAN='\033[0;36m'; BOLD='\033[1m'; NC='\033[0m'
 log()    { echo -e "${GREEN}[✓]${NC} $*"; }
 warn()   { echo -e "${YELLOW}[!]${NC} $*"; }
@@ -24,6 +27,9 @@ info()   { echo -e "${CYAN}[→]${NC} $*"; }
 step()   { echo ""; echo -e "${BOLD}${GREEN}━━━ $* ━━━${NC}"; }
 
 # ─── Configuration ────────────────────────────────────────────────────────────
+APP_DIR="${APP_DIR:-/var/www/gydschain}"
+env_file_load_unset "${APP_DIR}/.env"
+
 SUBDOMAIN="${SUBDOMAIN-app}"                        # defaults to "app"; set empty explicitly to use DOMAIN directly
 DOMAIN="${DOMAIN:-netlifegy.com}"
 GYDS_RPC_DOMAIN="${GYDS_RPC_DOMAIN:-rpc.${DOMAIN}}"
@@ -31,13 +37,12 @@ FQDN="${SUBDOMAIN:+${SUBDOMAIN}.}${DOMAIN}"        # app.netlifegy.com or netlif
 USE_CERTBOT="${USE_CERTBOT:-0}"                     # set to 1 for direct SSL (non-Cloudflare)
 SSL_EMAIL="${GYDS_SSL_EMAIL:-${EMAIL:-}}"
 CF_TUNNEL_TOKEN="${CF_TUNNEL_TOKEN:-}"
-APP_DIR="${APP_DIR:-/var/www/gydschain}"
 REPO_URL="${REPO_URL:-https://github.com/hc172808/guardian-chain.git}"
 BRANCH="${BRANCH:-main}"
 REPLACE_APP_CHECKOUT="${REPLACE_APP_CHECKOUT:-0}"
 NODE_USER="${SUDO_USER:-ubuntu}"
 [[ "$NODE_USER" == "root" ]] && NODE_USER="ubuntu"
-PORT_API="${PORT_API:-5001}"
+PORT_API="${PORT_API:-${PORT:-5001}}"
 SESSION_SECRET="${SESSION_SECRET:-$(openssl rand -hex 32)}"
 NODE_ENV="${NODE_ENV:-production}"
 
@@ -45,7 +50,8 @@ NODE_ENV="${NODE_ENV:-production}"
 # For an unattended deployment against a populated database, set
 # ALLOW_EXISTING_DB_MIGRATIONS=1 only after reviewing the migration warning and taking a backup.
 ADMIN_WALLET="${ADMIN_WALLET:-}"
-FOUNDER_WALLET="${FOUNDER_WALLET:-}"
+FOUNDER_WALLET="${FOUNDER_WALLET:-${FOUNDER_WALLET_ADDRESS:-}}"
+FOUNDER_WALLET_ADDRESS="${FOUNDER_WALLET_ADDRESS:-${FOUNDER_WALLET:-}}"
 REWARD_ADDRESS="${REWARD_ADDRESS:-}"
 GYDS_TREASURY_FOUNDER_ADDRESS="${GYDS_TREASURY_FOUNDER_ADDRESS:-}"
 GYDS_TREASURY_MINING_POOL_ADDRESS="${GYDS_TREASURY_MINING_POOL_ADDRESS:-}"
@@ -69,13 +75,23 @@ GYDS_BOOTSTRAP_NODES="${GYDS_BOOTSTRAP_NODES:-}"
 
 # Helper: prompt with current value shown; Enter = keep/skip
 prompt_opt() {
-  local varname="$1" label="$2"
+  local varname="$1" label="$2" sensitivity="${3:-normal}"
   local current; current="${!varname:-}"
   if [[ -n "$current" ]]; then
-    read -rp "  ${label} [${current}]: " _v || true
+    if [[ "$sensitivity" == "secret" ]]; then
+      read -rsp "  ${label} [configured; Enter to keep]: " _v || true
+      echo
+    else
+      read -rp "  ${label} [${current}]: " _v || true
+    fi
     [[ -n "$_v" ]] && printf -v "$varname" '%s' "$_v" || true
   else
-    read -rp "  ${label} (Enter to skip): " _v || true
+    if [[ "$sensitivity" == "secret" ]]; then
+      read -rsp "  ${label} (Enter to skip): " _v || true
+      echo
+    else
+      read -rp "  ${label} (Enter to skip): " _v || true
+    fi
     [[ -n "$_v" ]] && printf -v "$varname" '%s' "$_v" || true
   fi
 }
@@ -101,16 +117,16 @@ if [[ "${NONINTERACTIVE:-0}" != "1" ]] && [[ -t 0 ]]; then
 
   echo ""
   echo -e "${YELLOW}  ▸ Repository access${NC}"
-  prompt_opt GITHUB_TOKEN        "GitHub Personal Access Token"
+  prompt_opt GITHUB_TOKEN        "GitHub Personal Access Token" secret
 
   echo ""
   echo -e "${YELLOW}  ▸ hCaptcha (faucet protection)${NC}"
   prompt_opt HCAPTCHA_SITE_KEY   "hCaptcha site key   (public, sent to browser)"
-  prompt_opt HCAPTCHA_SECRET_KEY "hCaptcha secret key (server-side only)"
+  prompt_opt HCAPTCHA_SECRET_KEY "hCaptcha secret key (server-side only)" secret
 
   echo ""
   echo -e "${YELLOW}  ▸ Telegram alerts${NC}"
-  prompt_opt TELEGRAM_BOT_TOKEN  "Telegram bot token"
+  prompt_opt TELEGRAM_BOT_TOKEN  "Telegram bot token" secret
   prompt_opt TELEGRAM_CHAT_ID    "Telegram chat ID"
 
   echo ""
@@ -118,12 +134,12 @@ if [[ "${NONINTERACTIVE:-0}" != "1" ]] && [[ -t 0 ]]; then
   prompt_opt SMTP_HOST           "SMTP host  (e.g. smtp.gmail.com)"
   prompt_opt SMTP_PORT           "SMTP port  [587]"
   prompt_opt SMTP_USER           "SMTP username / email"
-  prompt_opt SMTP_PASS           "SMTP password"
+  prompt_opt SMTP_PASS           "SMTP password" secret
   prompt_opt SMTP_FROM           "From email address"
 
   echo ""
   echo -e "${YELLOW}  ▸ WhatsApp (Meta Business API)${NC}"
-  prompt_opt WA_TOKEN            "WhatsApp API token"
+  prompt_opt WA_TOKEN            "WhatsApp API token" secret
   prompt_opt WA_PHONE_ID         "WhatsApp phone number ID"
 
   echo ""
@@ -249,7 +265,7 @@ if [[ -z "${PG_MODE:-}" ]]; then
         echo -e "${CYAN}New local database will be created with these settings:${NC}"
         echo "  Database: $PG_DBNAME"
         echo "  User:     $PG_USER"
-        echo "  Password: $PG_PASS"
+        echo "  Password: generated and saved in the app's .env file"
         echo ""
         _custom="n"
         if [[ "${NONINTERACTIVE:-0}" != "1" && -t 0 ]]; then
@@ -317,10 +333,12 @@ normalize_repo_url() {
     printf '%s' "${value,,}"
 }
 
+PRESERVED_ENV_FILE=""
 backup_existing_app_dir() {
     local backup
     backup="${APP_DIR}.backup-$(date +%Y%m%d-%H%M%S)"
     while [[ -e "$backup" ]]; do backup="${backup}-$(printf '%04d' "$RANDOM")"; done
+  [[ -f "$APP_DIR/.env" ]] && PRESERVED_ENV_FILE="${backup}/.env"
     mv "$APP_DIR" "$backup"
     warn "Preserved the previous directory at $backup"
 }
@@ -385,40 +403,64 @@ id -u "$NODE_USER" &>/dev/null && chown "$NODE_USER:$NODE_USER" /var/log/gydscha
 
 APP_URL="${APP_URL:-https://${FQDN}}"
 
-# ── Write .env ────────────────────────────────────────────────────────────────
-{
-  echo "NODE_ENV=${NODE_ENV}"
-  echo "PORT=${PORT_API}"
-  echo "DATABASE_URL=${DATABASE_URL}"
-  echo "SESSION_SECRET=${SESSION_SECRET}"
-  echo "APP_URL=${APP_URL}"
-  echo "REPLIT_DOMAINS=${FQDN},${DOMAIN}"
-  echo "SUBDOMAIN=${SUBDOMAIN}"
-  [[ -n "$ADMIN_WALLET"         ]] && echo "ADMIN_WALLET=${ADMIN_WALLET}"
-  [[ -n "$FOUNDER_WALLET"       ]] && echo "FOUNDER_WALLET=${FOUNDER_WALLET}"
-  [[ -n "$REWARD_ADDRESS"       ]] && echo "REWARD_ADDRESS=${REWARD_ADDRESS}"
-  [[ -n "$GYDS_TREASURY_FOUNDER_ADDRESS"         ]] && echo "GYDS_TREASURY_FOUNDER_ADDRESS=${GYDS_TREASURY_FOUNDER_ADDRESS}"
-  [[ -n "$GYDS_TREASURY_MINING_POOL_ADDRESS"     ]] && echo "GYDS_TREASURY_MINING_POOL_ADDRESS=${GYDS_TREASURY_MINING_POOL_ADDRESS}"
-  [[ -n "$GYDS_TREASURY_LIQUIDITY_POOL_ADDRESS"  ]] && echo "GYDS_TREASURY_LIQUIDITY_POOL_ADDRESS=${GYDS_TREASURY_LIQUIDITY_POOL_ADDRESS}"
-  [[ -n "$GYDS_TREASURY_STAKING_REWARDS_ADDRESS" ]] && echo "GYDS_TREASURY_STAKING_REWARDS_ADDRESS=${GYDS_TREASURY_STAKING_REWARDS_ADDRESS}"
-  [[ -n "$GYDS_TREASURY_DEVELOPMENT_FUND_ADDRESS" ]] && echo "GYDS_TREASURY_DEVELOPMENT_FUND_ADDRESS=${GYDS_TREASURY_DEVELOPMENT_FUND_ADDRESS}"
-  [[ -n "$GYDS_TREASURY_TEAM_ADDRESS" ]] && echo "GYDS_TREASURY_TEAM_ADDRESS=${GYDS_TREASURY_TEAM_ADDRESS}"
-  [[ -n "$GITHUB_TOKEN"         ]] && echo "GITHUB_TOKEN=${GITHUB_TOKEN}"
-  [[ -n "$HCAPTCHA_SITE_KEY"    ]] && echo "VITE_HCAPTCHA_SITE_KEY=${HCAPTCHA_SITE_KEY}"
-  [[ -n "$HCAPTCHA_SECRET_KEY"  ]] && echo "HCAPTCHA_SECRET_KEY=${HCAPTCHA_SECRET_KEY}"
-  [[ -n "$TELEGRAM_BOT_TOKEN"   ]] && echo "TELEGRAM_BOT_TOKEN=${TELEGRAM_BOT_TOKEN}"
-  [[ -n "$TELEGRAM_CHAT_ID"     ]] && echo "TELEGRAM_CHAT_ID=${TELEGRAM_CHAT_ID}"
-  [[ -n "$SMTP_HOST"            ]] && echo "SMTP_HOST=${SMTP_HOST}"
-  [[ -n "$SMTP_PORT"            ]] && echo "SMTP_PORT=${SMTP_PORT}"
-  [[ -n "$SMTP_USER"            ]] && echo "SMTP_USER=${SMTP_USER}"
-  [[ -n "$SMTP_PASS"            ]] && echo "SMTP_PASS=${SMTP_PASS}"
-  [[ -n "$SMTP_FROM"            ]] && echo "SMTP_FROM=${SMTP_FROM}"
-  [[ -n "$WA_TOKEN"             ]] && echo "WHATSAPP_TOKEN=${WA_TOKEN}"
-  [[ -n "$WA_PHONE_ID"          ]] && echo "WHATSAPP_PHONE_ID=${WA_PHONE_ID}"
-  [[ -n "$GYDS_BOOTSTRAP_NODES" ]] && echo "GYDS_BOOTSTRAP_NODES=${GYDS_BOOTSTRAP_NODES}"
-} > "$APP_DIR/.env"
-chmod 600 "$APP_DIR/.env"
-id -u "$NODE_USER" &>/dev/null && chown "$NODE_USER:$NODE_USER" "$APP_DIR/.env" || true
+# ── Create/merge .env from the tracked example without losing server settings ──
+ENV_FILE="${APP_DIR}/.env"
+ENV_EXAMPLE="${APP_DIR}/.env.example"
+if [[ ! -f "$ENV_FILE" && -n "$PRESERVED_ENV_FILE" && -f "$PRESERVED_ENV_FILE" ]]; then
+  cp -p "$PRESERVED_ENV_FILE" "$ENV_FILE"
+fi
+if ! env_file_initialize "$ENV_FILE" "$ENV_EXAMPLE"; then
+  err "Could not create ${ENV_FILE}; the tracked .env.example is missing."
+  exit 1
+fi
+env_file_merge_missing "$ENV_FILE" "$ENV_EXAMPLE"
+
+# These values come from the installer/database setup. Existing secrets and
+# optional settings were loaded first and are preserved unless explicitly changed.
+env_file_set "$ENV_FILE" NODE_ENV "$NODE_ENV"
+env_file_set "$ENV_FILE" PORT "$PORT_API"
+env_file_set "$ENV_FILE" DATABASE_URL "$DATABASE_URL"
+env_file_set "$ENV_FILE" SESSION_SECRET "$SESSION_SECRET"
+env_file_set "$ENV_FILE" APP_URL "$APP_URL"
+env_file_set "$ENV_FILE" DOMAIN "$DOMAIN"
+env_file_set "$ENV_FILE" SUBDOMAIN "$SUBDOMAIN"
+env_file_set "$ENV_FILE" REPLIT_DOMAINS "${FQDN},${DOMAIN}"
+env_file_set "$ENV_FILE" GYDS_NETWORK "${GYDS_NETWORK:-mainnet}"
+env_file_set "$ENV_FILE" GYDS_CHAIN_ID "${GYDS_CHAIN_ID:-198282}"
+env_file_set "$ENV_FILE" GYDS_RPC_URL "${GYDS_RPC_URL:-http://127.0.0.1:8545}"
+env_file_set "$ENV_FILE" GYDS_LOCAL_RPC_URL "${GYDS_LOCAL_RPC_URL:-http://127.0.0.1:8545}"
+env_file_set "$ENV_FILE" GYDS_TESTNET_RPC_URL "${GYDS_TESTNET_RPC_URL:-http://127.0.0.1:8600}"
+env_file_set "$ENV_FILE" GYDS_TESTNET_LOCAL_RPC_URL "${GYDS_TESTNET_LOCAL_RPC_URL:-http://127.0.0.1:8600}"
+
+[[ -n "$ADMIN_WALLET" ]] && env_file_set "$ENV_FILE" ADMIN_WALLET "$ADMIN_WALLET"
+if [[ -n "$FOUNDER_WALLET" ]]; then
+  FOUNDER_WALLET_ADDRESS="$FOUNDER_WALLET"
+  env_file_set "$ENV_FILE" FOUNDER_WALLET "$FOUNDER_WALLET"
+  env_file_set "$ENV_FILE" FOUNDER_WALLET_ADDRESS "$FOUNDER_WALLET_ADDRESS"
+fi
+[[ -n "$REWARD_ADDRESS" ]] && env_file_set "$ENV_FILE" REWARD_ADDRESS "$REWARD_ADDRESS"
+[[ -n "$GYDS_TREASURY_FOUNDER_ADDRESS" ]] && env_file_set "$ENV_FILE" GYDS_TREASURY_FOUNDER_ADDRESS "$GYDS_TREASURY_FOUNDER_ADDRESS"
+[[ -n "$GYDS_TREASURY_MINING_POOL_ADDRESS" ]] && env_file_set "$ENV_FILE" GYDS_TREASURY_MINING_POOL_ADDRESS "$GYDS_TREASURY_MINING_POOL_ADDRESS"
+[[ -n "$GYDS_TREASURY_LIQUIDITY_POOL_ADDRESS" ]] && env_file_set "$ENV_FILE" GYDS_TREASURY_LIQUIDITY_POOL_ADDRESS "$GYDS_TREASURY_LIQUIDITY_POOL_ADDRESS"
+[[ -n "$GYDS_TREASURY_STAKING_REWARDS_ADDRESS" ]] && env_file_set "$ENV_FILE" GYDS_TREASURY_STAKING_REWARDS_ADDRESS "$GYDS_TREASURY_STAKING_REWARDS_ADDRESS"
+[[ -n "$GYDS_TREASURY_DEVELOPMENT_FUND_ADDRESS" ]] && env_file_set "$ENV_FILE" GYDS_TREASURY_DEVELOPMENT_FUND_ADDRESS "$GYDS_TREASURY_DEVELOPMENT_FUND_ADDRESS"
+[[ -n "$GYDS_TREASURY_TEAM_ADDRESS" ]] && env_file_set "$ENV_FILE" GYDS_TREASURY_TEAM_ADDRESS "$GYDS_TREASURY_TEAM_ADDRESS"
+[[ -n "$GITHUB_TOKEN" ]] && env_file_set "$ENV_FILE" GITHUB_TOKEN "$GITHUB_TOKEN"
+[[ -n "$HCAPTCHA_SITE_KEY" ]] && env_file_set "$ENV_FILE" VITE_HCAPTCHA_SITE_KEY "$HCAPTCHA_SITE_KEY"
+[[ -n "$HCAPTCHA_SECRET_KEY" ]] && env_file_set "$ENV_FILE" HCAPTCHA_SECRET_KEY "$HCAPTCHA_SECRET_KEY"
+[[ -n "$TELEGRAM_BOT_TOKEN" ]] && env_file_set "$ENV_FILE" TELEGRAM_BOT_TOKEN "$TELEGRAM_BOT_TOKEN"
+[[ -n "$TELEGRAM_CHAT_ID" ]] && env_file_set "$ENV_FILE" TELEGRAM_CHAT_ID "$TELEGRAM_CHAT_ID"
+[[ -n "$SMTP_HOST" ]] && env_file_set "$ENV_FILE" SMTP_HOST "$SMTP_HOST"
+[[ -n "$SMTP_PORT" ]] && env_file_set "$ENV_FILE" SMTP_PORT "$SMTP_PORT"
+[[ -n "$SMTP_USER" ]] && env_file_set "$ENV_FILE" SMTP_USER "$SMTP_USER"
+[[ -n "$SMTP_PASS" ]] && env_file_set "$ENV_FILE" SMTP_PASS "$SMTP_PASS"
+[[ -n "$SMTP_FROM" ]] && env_file_set "$ENV_FILE" SMTP_FROM "$SMTP_FROM"
+[[ -n "$WA_TOKEN" ]] && env_file_set "$ENV_FILE" WHATSAPP_TOKEN "$WA_TOKEN"
+[[ -n "$WA_PHONE_ID" ]] && env_file_set "$ENV_FILE" WHATSAPP_PHONE_ID "$WA_PHONE_ID"
+[[ -n "$GYDS_BOOTSTRAP_NODES" ]] && env_file_set "$ENV_FILE" GYDS_BOOTSTRAP_NODES "$GYDS_BOOTSTRAP_NODES"
+
+chmod 600 "$ENV_FILE"
+id -u "$NODE_USER" &>/dev/null && chown "$NODE_USER:$NODE_USER" "$ENV_FILE" || true
 
 # ── Write shared gyds-config.env (sourced by node/install scripts) ────────────
 # This file is safe to source from any sibling deploy script.
@@ -878,6 +920,5 @@ echo -e "  sudo -u ${PM2_RUN_USER} pm2 logs gydschain-api --lines 50"
 echo -e "  systemctl status pm2-${PM2_RUN_USER}.service  (enabled at boot)"
 echo -e "  gyds-redeploy          ← pull + build + reload"
 echo ""
-echo -e "${YELLOW}⚠  Save these credentials (also in ${APP_DIR}/.env):${NC}"
-echo -e "  DATABASE_URL:   $DATABASE_URL"
-echo -e "  SESSION_SECRET: $SESSION_SECRET"
+echo -e "${YELLOW}Configuration saved:${NC} ${APP_DIR}/.env (permissions 600)"
+echo -e "${DIM}Database and session secrets are stored in that file and were not printed.${NC}"

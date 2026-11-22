@@ -79,3 +79,4 @@
 - [Contract tooling firewall](contract-tooling-firewall.md) — Package installs for Hardhat tooling are blocked by a vulnerable transitive Handlebars package; update the parent dependency, never bypass the firewall.
 - [Nginx reload verification](nginx-reload-verification.md) — After reloading Nginx, retry the virtual-host check briefly so a transient stale response does not fail deployment.
 - [Account identity during updates](account-identity-updates.md) — Updates and migrations must preserve existing usernames and password hashes; bootstrap accounts are insert-only.
+- [Installer environment preservation](installer-env-preservation.md) — Create `.env` from the safe example, merge missing defaults only, and preserve existing secrets/configuration on updates.
