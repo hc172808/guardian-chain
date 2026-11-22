@@ -17,6 +17,7 @@ import {
   TOTAL_GENESIS_SUPPLY,
 } from "./reservedWallets";
 import { normalizeNodeRpcUrl, readGenesisSnapshotFromRpc } from "./genesisStatus";
+import { buildRpcIdentityResponse } from "./rpcIdentity";
 import { blockIp, unblockIp, clearAllBlockedIps, getBlockedIpList, getFirewallStatus, refreshSecuritySettings, setApplicationFirewallEnabled, setIpBlockEnforcement, listIpBans, addIpBan, removeIpBan, getClientIp, getHoneypotRedirectUrl, invalidateHoneypotCache, getLockoutSettings, invalidateLockoutSettingsCache, listActiveLockouts, clearLockout, DEFAULT_LOCKOUT_DURATIONS_SEC } from "./security";
 import { sendTelegramAlert, sendTelegramMessage, testTelegramConnection } from "./telegram";
 import { discordNodeDown, discordLargeBridgeTransfer, discordNewGovernanceProposal } from "./discord";
@@ -4738,6 +4739,15 @@ export function registerRoutes(expressApp: Express) {
       ? requestedNetwork as ValidNetwork
       : "mainnet";
     const expectedNetwork = NETWORK_CFGS[network];
+    const body = { ...(req.body ?? {}) };
+    delete body._network; // strip internal field before forwarding
+    const identityResponse = buildRpcIdentityResponse(body.method, expectedNetwork, body.id);
+
+    // Chain identity comes from the selected network's static config, so wallet
+    // setup does not wait for slow/offline nodes. Live data and transaction
+    // methods below still require a reachable RPC verified against this chain.
+    if (identityResponse) return res.json(identityResponse);
+
     const all = testNodeManager.status() as any;
     const netStatus = all[VALID_NETWORKS.includes(network) ? network : "mainnet"] ?? {};
     const prioritized = ["rpc", "fullnode", "boostnode", "lite", "validator"] as const;
@@ -4770,9 +4780,6 @@ export function registerRoutes(expressApp: Express) {
       if (!urls.includes(u)) urls.push(u);
     }
 
-    const body = { ...req.body };
-    delete body._network; // strip internal field before forwarding
-
     const mismatchedChainIds = new Set<string>();
     let unverifiedReachableEndpoint = false;
     for (const url of urls) {
@@ -4786,23 +4793,6 @@ export function registerRoutes(expressApp: Express) {
         if (identity.chainId !== BigInt(expectedNetwork.chainId)) {
           mismatchedChainIds.add(identity.chainId.toString());
           continue;
-        }
-
-        // Always return a canonical EVM hex quantity. Some upstreams return the
-        // same numeric ID in decimal, which wallets reject as "unrecognized".
-        if (body.method === "eth_chainId") {
-          return res.json({
-            jsonrpc: "2.0",
-            id: body.id ?? 1,
-            result: expectedNetwork.chainIdHex,
-          });
-        }
-        if (body.method === "net_version") {
-          return res.json({
-            jsonrpc: "2.0",
-            id: body.id ?? 1,
-            result: String(expectedNetwork.chainId),
-          });
         }
 
         const upstream = await fetch(url, {
@@ -4831,16 +4821,6 @@ export function registerRoutes(expressApp: Express) {
         },
         id: requestId,
       });
-    }
-
-    // Wallets need the network identity before they can add a chain. If the
-    // node is offline, return only the configured identity methods; all live
-    // data and transaction methods still require a reachable matching node.
-    if (body.method === "eth_chainId") {
-      return res.json({ jsonrpc: "2.0", id: body.id ?? 1, result: expectedNetwork.chainIdHex });
-    }
-    if (body.method === "net_version") {
-      return res.json({ jsonrpc: "2.0", id: body.id ?? 1, result: String(expectedNetwork.chainId) });
     }
 
     res.status(502).json({
