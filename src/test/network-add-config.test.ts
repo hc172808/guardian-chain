@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   addNetworkToWallet,
   getNetworkParams,
+  getEthereumProvider,
   NETWORK_BY_KIND,
   type NetworkKind,
 } from '@/config/network';
@@ -47,6 +48,39 @@ describe('wallet_addEthereumChain network configuration', () => {
         rpcUrls: [NETWORK_BY_KIND.mainnet.rpcUrls.primary],
       })],
     });
+  });
+
+  it('skips injected providers without request() and selects a usable wallet', async () => {
+    const request = vi.fn().mockResolvedValue(null);
+    Object.defineProperty(window, 'ethereum', {
+      configurable: true,
+      value: {
+        providers: [
+          { isMetaMask: true },
+          { isTrust: true, request },
+        ],
+      },
+    });
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({ jsonrpc: '2.0', result: '0x3068a', id: 1 }),
+    }));
+
+    expect(getEthereumProvider()).toEqual(expect.objectContaining({ isTrust: true }));
+    await expect(addNetworkToWallet('mainnet')).resolves.toBe(true);
+    expect(request).toHaveBeenCalledWith({
+      method: 'wallet_addEthereumChain',
+      params: [expect.objectContaining({ chainId: '0x3068a' })],
+    });
+  });
+
+  it('does not report an injected object without request() as a usable wallet', () => {
+    Object.defineProperty(window, 'ethereum', {
+      configurable: true,
+      value: { isMetaMask: true },
+    });
+
+    expect(getEthereumProvider()).toBeNull();
   });
 
   it('shows an actionable error and does not add a mismatched chain', async () => {

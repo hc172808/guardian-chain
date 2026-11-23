@@ -95,16 +95,12 @@ function pruneSessions() {
 
 // Credit reward to miner's wallet via DB
 async function creditReward(minerAddress: string, amount: number): Promise<void> {
-  try {
-    const txHash = '0x' + crypto.randomBytes(32).toString('hex');
-    await pgPool.query(
-      `INSERT INTO token_operations (id, operation_type, amount, wallet_address, tx_hash, status, created_by, usdt_amount, created_at, updated_at)
-       VALUES (gen_random_uuid(), 'mining_reward', $1, $2, $3, 'confirmed', NULL, 0, NOW(), NOW())`,
-      [amount, minerAddress.toLowerCase(), txHash]
-    );
-  } catch {
-    // Non-fatal — reward still credited in session memory
-  }
+  const txHash = '0x' + crypto.randomBytes(32).toString('hex');
+  await pgPool.query(
+    `INSERT INTO token_operations (id, operation_type, amount, wallet_address, tx_hash, status, created_by, usdt_amount, created_at, updated_at)
+     VALUES (gen_random_uuid(), 'mining_reward', $1, $2, $3, 'confirmed', NULL, 0, NOW(), NOW())`,
+    [amount, minerAddress.toLowerCase(), txHash]
+  );
 }
 
 // ── Public API ─────────────────────────────────────────────────────────────────
@@ -122,8 +118,8 @@ export function handleMiningRpc(method: string, params: any): {
       const rawAddress = String(params?.minerAddress ?? '').trim();
       const minerAddress = rawAddress.toLowerCase();
       const workerName = String(params?.workerName ?? 'worker').trim().slice(0, 64);
-      if (!minerAddress || minerAddress.length < 4) {
-        return { error: { code: -32602, message: 'Invalid minerAddress — must be a non-empty wallet address or user ID.' } };
+      if (!/^0x[a-f0-9]{40}$/.test(minerAddress)) {
+        return { error: { code: -32602, message: 'Invalid minerAddress — provide a wallet address in 0x plus 40 hexadecimal characters format.' } };
       }
       const sessionId = crypto.randomUUID();
       sessions.set(sessionId, {
@@ -197,14 +193,15 @@ export function handleMiningRpc(method: string, params: any): {
       }
 
       const netReward = REWARD_PER_SHARE * (1 - POOL_FEE);
-      session.validShares++;
-      session.totalReward += netReward;
 
       return {
         result: { accepted: true, reward: netReward.toFixed(6) },
-        asyncFn: () => creditReward(session.minerAddress, netReward).then(() => ({
-          result: { accepted: true, reward: netReward.toFixed(6) },
-        })),
+        asyncFn: async () => {
+          await creditReward(session.minerAddress, netReward);
+          session.validShares++;
+          session.totalReward += netReward;
+          return { result: { accepted: true, reward: netReward.toFixed(6) } };
+        },
       };
     }
 

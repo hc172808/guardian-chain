@@ -261,8 +261,10 @@ export class MiningEngine {
     const maxIterations = 10000; // Rate limited
 
     for (let i = 0; i < maxIterations && this.running; i++) {
-      // Compute hash (simplified - real implementation uses RandomX or kHeavyHash)
-      const hash = await this.computeHash(work.prevBlockHash, nonce.toString());
+      // The server validates the submitted nonce string exactly as received.
+      // Hash and submit the same hexadecimal representation.
+      const nonceHex = nonce.toString(16);
+      const hash = await this.computeHash(work.prevBlockHash, nonceHex);
       this.hashCount++;
 
       const hashValue = BigInt('0x' + hash);
@@ -270,7 +272,7 @@ export class MiningEngine {
       // Check if we found a valid share
       if (hashValue < target) {
         const result = await this.client.submitShare(
-          nonce.toString(16),
+          nonceHex,
           hash,
           work.jobId
         );
@@ -293,7 +295,9 @@ export class MiningEngine {
 
   private async computeHash(prevHash: string, nonce: string): Promise<string> {
     // Simplified hash - real implementation would use RandomX or kHeavyHash WASM
-    const data = new TextEncoder().encode(prevHash + this.config.minerAddress + nonce);
+    const data = new TextEncoder().encode(
+      prevHash + this.config.minerAddress.toLowerCase() + nonce,
+    );
     const hashBuffer = await crypto.subtle.digest('SHA-256', data);
     const hashArray = Array.from(new Uint8Array(hashBuffer));
     return hashArray.map(b => b.toString(16).padStart(2, '0')).join('');

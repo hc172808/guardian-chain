@@ -5,9 +5,11 @@ const { parentPort, workerData } = require('worker_threads');
 const crypto = require('crypto');
 
 let job = workerData?.job || null;
-let minerAddress = workerData?.minerAddress || '';
+let minerAddress = String(workerData?.minerAddress || '').trim().toLowerCase();
+const workerCount = Math.max(1, Math.floor(Number(workerData?.workerCount) || 1));
 let running = true;
 let hashes = 0;
+const batchSize = 20000;
 
 function sha256Hex(input) {
   return crypto.createHash('sha256').update(input).digest('hex');
@@ -33,12 +35,12 @@ function mineLoop() {
     return;
   }
 
-  const target = BigInt('0x' + job.target);
-  const batchSize = 20000;
+  const target = BigInt('0x' + String(job.target).replace(/^0x/i, ''));
   let nonce = BigInt(job.nonceStart || 0);
 
   for (let i = 0; i < batchSize && running; i++) {
-    const hash = computeHash(job.prevBlockHash, minerAddress, nonce.toString());
+    const nonceHex = nonce.toString(16);
+    const hash = computeHash(job.prevBlockHash, minerAddress, nonceHex);
     hashes++;
 
     const hashValue = BigInt('0x' + hash);
@@ -46,15 +48,18 @@ function mineLoop() {
       parentPort.postMessage({
         type: 'share',
         jobId: job.jobId,
-        nonce: nonce.toString(16),
+        nonce: nonceHex,
         hash,
       });
     }
     nonce++;
   }
 
-  // Keep nonce space distinct across batches for this worker.
-  if (job) job.nonceStart = Number(nonce);
+  // Each worker gets a separate nonce lane, including across later batches.
+  if (job) {
+    const remainingWorkerLanes = BigInt(batchSize * (workerCount - 1));
+    job.nonceStart = (nonce + remainingWorkerLanes).toString();
+  }
 
   setImmediate(mineLoop);
 }

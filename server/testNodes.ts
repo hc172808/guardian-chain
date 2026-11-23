@@ -254,7 +254,8 @@ export async function seedBalanceTrie(): Promise<void> {
       const opType = row.operation_type ?? "";
       let token: "GYDS" | "GYD" | "GUSD" | null = null;
       let sign = 1;
-      if (opType.includes("gusd"))       token = "GUSD";
+      if (opType === "mining_reward")    token = "GYDS";
+      else if (opType.includes("gusd"))  token = "GUSD";
       else if (opType.includes("gyds"))  token = "GYDS";
       else if (opType.includes("gyd"))   token = "GYD";
       if (opType.includes("burn"))       sign = -1;

@@ -15,6 +15,7 @@
     "check:peering": "bash scripts/diagnose-infrastructure.sh",
     "lint": "eslint .",
     "test": "vitest run",
+    "test:miner": "node --test scripts/miner-worker.node.cjs",
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage",
     "preview": "vite preview",

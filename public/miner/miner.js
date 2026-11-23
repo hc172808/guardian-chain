@@ -39,12 +39,16 @@ function loadConfig() {
     console.log(`[gyds-miner] Edit it (or use the web dashboard) to set your wallet address, then restart.`);
   }
   const raw = JSON.parse(fs.readFileSync(configPath, 'utf8'));
+  const requestedThreads = Number(raw.threads);
+  const threads = Number.isFinite(requestedThreads) && requestedThreads > 0
+    ? Math.max(1, Math.min(Math.floor(requestedThreads), os.cpus().length * 2))
+    : os.cpus().length;
   return {
     rpcEndpoint: raw.rpcEndpoint || 'https://app.netlifegy.com/api/mining/rpc',
     // Never auto-start with the example placeholder or an arbitrary user ID.
     minerAddress: isValidWalletAddress(raw.minerAddress) ? raw.minerAddress.trim() : '',
     workerName: raw.workerName || os.hostname(),
-    threads: Number.isFinite(raw.threads) && raw.threads > 0 ? raw.threads : os.cpus().length,
+    threads,
     webPort: Number.isFinite(raw.webPort) ? raw.webPort : 4500,
     webPassword: raw.webPassword || '',
   };
@@ -101,7 +105,11 @@ function pushLog(line) {
 function spawnWorkers() {
   for (let i = 0; i < config.threads; i++) {
     const worker = new Worker(path.join(__dirname, 'worker.js'), {
-      workerData: { minerAddress: config.minerAddress, job: state.currentJob },
+      workerData: {
+        minerAddress: config.minerAddress,
+        job: state.currentJob ? getWorkerJob(state.currentJob, i) : null,
+        workerCount: config.threads,
+      },
     });
     worker.on('message', (msg) => onWorkerMessage(worker, msg));
     worker.on('error', (err) => pushLog(`Worker ${i} error: ${err.message}`));
@@ -118,9 +126,12 @@ function stopWorkers() {
 }
 
 function broadcastJob() {
-  for (const w of state.workers) {
-    w.postMessage({ type: 'job', job: state.currentJob });
-  }
+  state.workers.forEach((worker, workerIndex) => {
+    worker.postMessage({
+      type: 'job',
+      job: getWorkerJob(state.currentJob, workerIndex),
+    });
+  });
 }
 
 async function onWorkerMessage(worker, msg) {
@@ -166,6 +177,13 @@ async function fetchNewWork() {
 
 let workInterval = null;
 let hashRateInterval = null;
+const NONCE_BATCH_SIZE = 20000;
+
+function getWorkerJob(job, workerIndex) {
+  const baseNonce = BigInt(job.nonceStart ?? 0);
+  const workerOffset = BigInt(workerIndex * NONCE_BATCH_SIZE);
+  return { ...job, nonceStart: (baseNonce + workerOffset).toString() };
+}
 
 async function startMining() {
   if (state.running) return { ok: true, message: 'Already running' };
@@ -288,7 +306,9 @@ app.post('/api/config', requireAuth, async (req, res) => {
     config.minerAddress = String(minerAddress).trim();
   }
   if (workerName) config.workerName = String(workerName).trim();
-  if (Number.isFinite(threads) && threads > 0) config.threads = Math.min(threads, os.cpus().length * 2);
+  if (Number.isFinite(threads) && threads > 0) {
+    config.threads = Math.max(1, Math.min(Math.floor(threads), os.cpus().length * 2));
+  }
   if (typeof webPassword === 'string') config.webPassword = webPassword;
   saveConfig(config);
   pushLog('Configuration updated via dashboard.');

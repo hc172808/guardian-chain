@@ -192,9 +192,14 @@ type EIP1193 = {
 
 const eip6963Providers: { info: { name: string; rdns: string }; provider: EIP1193 }[] = [];
 
+const isEIP1193Provider = (value: unknown): value is EIP1193 =>
+  !!value &&
+  (typeof value === 'object' || typeof value === 'function') &&
+  typeof (value as EIP1193).request === 'function';
+
 if (typeof window !== 'undefined') {
   window.addEventListener('eip6963:announceProvider', (event: any) => {
-    if (event?.detail?.provider) eip6963Providers.push(event.detail);
+    if (isEIP1193Provider(event?.detail?.provider)) eip6963Providers.push(event.detail);
   });
   // Ask any wallet that supports EIP-6963 to announce itself.
   window.dispatchEvent(new Event('eip6963:requestProvider'));
@@ -203,31 +208,25 @@ if (typeof window !== 'undefined') {
 export const getEthereumProvider = (): EIP1193 | null => {
   if (typeof window === 'undefined') return null;
 
-  // 1) Standard MetaMask / Trust / Brave / etc.
-  if ((window as any).ethereum) {
-    const eth = (window as any).ethereum as EIP1193 & { providers?: EIP1193[] };
-    if (Array.isArray(eth.providers) && eth.providers.length) {
-      return (
-        eth.providers.find((p) => p.isMetaMask) ??
-        eth.providers.find((p) => p.isTrust) ??
-        eth.providers[0]
-      );
-    }
-    return eth;
-  }
+  const injected = (window as any).ethereum;
+  const candidates: unknown[] = [
+    ...(Array.isArray(injected?.providers) ? injected.providers : []),
+    injected,
+    (window as any).phantom?.ethereum,
+    (window as any).trustwallet,
+    ...eip6963Providers.map(({ provider }) => provider),
+  ];
+  const usableProviders = [...new Set(candidates.filter(isEIP1193Provider))];
 
-  // 2) Phantom EVM
-  const phantomEth = (window as any).phantom?.ethereum as EIP1193 | undefined;
-  if (phantomEth) return phantomEth;
-
-  // 3) Trust Wallet's dedicated injection
-  const trust = (window as any).trustwallet as EIP1193 | undefined;
-  if (trust) return trust;
-
-  // 4) EIP-6963 announced providers
-  if (eip6963Providers.length) return eip6963Providers[0].provider;
-
-  return null;
+  // Some wallet browsers expose a placeholder or legacy object as
+  // window.ethereum. Only return providers that can actually handle EIP-1193
+  // requests, and prefer familiar providers when multiple are injected.
+  return (
+    usableProviders.find((provider) => provider.isMetaMask) ??
+    usableProviders.find((provider) => provider.isTrust) ??
+    usableProviders[0] ??
+    null
+  );
 };
 
 export const hasEthereumProvider = (): boolean => !!getEthereumProvider();

@@ -18,6 +18,10 @@ import {
 } from "./reservedWallets";
 import { normalizeNodeRpcUrl, readGenesisSnapshotFromRpc } from "./genesisStatus";
 import { buildRpcIdentityResponse } from "./rpcIdentity";
+import {
+  getTokenOperationBalanceDelta,
+  getTokenOperationTypes,
+} from "./tokenOperationAccounting";
 import { blockIp, unblockIp, clearAllBlockedIps, getBlockedIpList, getFirewallStatus, refreshSecuritySettings, setApplicationFirewallEnabled, setIpBlockEnforcement, listIpBans, addIpBan, removeIpBan, getClientIp, getHoneypotRedirectUrl, invalidateHoneypotCache, getLockoutSettings, invalidateLockoutSettingsCache, listActiveLockouts, clearLockout, DEFAULT_LOCKOUT_DURATIONS_SEC } from "./security";
 import { sendTelegramAlert, sendTelegramMessage, testTelegramConnection } from "./telegram";
 import { discordNodeDown, discordLargeBridgeTransfer, discordNewGovernanceProposal } from "./discord";
@@ -293,24 +297,22 @@ async function getUserTokenBalance(
        AND (LOWER(to_address)=ANY($1::text[]) OR LOWER(from_address)=ANY($1::text[]))`,
     [addresses, tokenSymbol],
   );
+  const operationTypes = getTokenOperationTypes(tokenSymbol);
   const { rows: operationRows } = await client.query(
-    `SELECT COALESCE(SUM(
-       CASE
-          WHEN $2::text='GYDS' AND operation_type IN ('mint_gyds', 'premine_gyds', 'mint', 'bridge_mint_gyds') THEN amount
-          WHEN $2::text='GYDS' AND operation_type IN ('burn_gyds', 'burn', 'bridge_burn_gyds') THEN -amount
-          WHEN $2::text='GYD' AND operation_type IN ('mint_gyd', 'premine_gyd') THEN amount
-          WHEN $2::text='GYD' AND operation_type='burn_gyd' THEN -amount
-          WHEN $2::text='GUSD' AND operation_type IN ('mint_gusd', 'premine_gusd') THEN amount
-          WHEN $2::text='GUSD' AND operation_type='burn_gusd' THEN -amount
-         ELSE 0
-       END
-     ), 0) AS balance
-     FROM token_operations
-     WHERE status='confirmed'
-       AND LOWER(REPLACE(REPLACE(wallet_address, 'gyd:', ''), 'bridge:', ''))=ANY($1::text[])`,
-    [addresses, tokenSymbol],
+    `SELECT operation_type, SUM(amount::numeric) AS amount
+       FROM token_operations
+      WHERE status='confirmed'
+        AND LOWER(REPLACE(REPLACE(wallet_address, 'gyd:', ''), 'bridge:', ''))=ANY($1::text[])
+        AND (operation_type=ANY($2::text[]) OR operation_type=ANY($3::text[]))
+      GROUP BY operation_type`,
+    [addresses, operationTypes.credit, operationTypes.debit],
   );
-  return Math.max(0, Number(txRows[0]?.balance ?? 0) + Number(operationRows[0]?.balance ?? 0));
+  const operationBalance = operationRows.reduce(
+    (sum: number, operation: any) =>
+      sum + getTokenOperationBalanceDelta(operation.operation_type, tokenSymbol, Number(operation.amount ?? 0)),
+    0,
+  );
+  return Math.max(0, Number(txRows[0]?.balance ?? 0) + operationBalance);
 }
 
 function getStablecoinFeeAddress(): string {
@@ -3918,11 +3920,8 @@ export function registerRoutes(expressApp: Express) {
     for (const row of ops.rows as any[]) {
       const amt = Number(row.total ?? 0);
       const t = String(row.operation_type);
-      if (t === "premine_gyds" || t === "mint_gyds" || t === "mint" || t === "bridge_mint_gyds") {
-        balances[row.addr] = (balances[row.addr] ?? 0) + amt;
-      } else if (t === "burn_gyds" || t === "burn" || t === "bridge_burn_gyds") {
-        balances[row.addr] = (balances[row.addr] ?? 0) - amt;
-      }
+      const delta = getTokenOperationBalanceDelta(t, "GYDS", amt);
+      if (delta) balances[row.addr] = (balances[row.addr] ?? 0) + delta;
     }
 
     for (const tx of txs.rows as any[]) {
@@ -4191,10 +4190,20 @@ export function registerRoutes(expressApp: Express) {
 
     const out = handleMiningRpc(method, params);
 
-    // asyncFn means a reward DB write is needed; fire-and-forget
-    if (out.asyncFn) out.asyncFn().catch(() => {});
-
     if (out.error) return res.json({ jsonrpc: "2.0", id, error: out.error });
+    if (out.asyncFn) {
+      try {
+        const completed = await out.asyncFn();
+        return res.json({ jsonrpc: "2.0", id, ...completed });
+      } catch (error: any) {
+        console.error("[mining] Could not persist accepted share:", error?.message ?? error);
+        return res.json({
+          jsonrpc: "2.0",
+          id,
+          error: { code: -32603, message: "Could not record the mining reward. Please retry the share." },
+        });
+      }
+    }
     return res.json({ jsonrpc: "2.0", id, result: out.result });
   });
 
@@ -4489,12 +4498,9 @@ export function registerRoutes(expressApp: Express) {
         for (const op of ops.rows) {
           const amt = Number(op.amount ?? 0);
           const t = op.operation_type ?? "";
-          if (t === "mint_gyds" || t === "premine_gyds" || t === "mint") gyds += amt;
-          else if (t === "mint_gyd" || t === "premine_gyd") gyd += amt;
-          else if (t === "mint_gusd" || t === "premine_gusd") gusd += amt;
-          else if (t === "burn_gyds" || t === "burn") gyds -= amt;
-          else if (t === "burn_gyd") gyd -= amt;
-          else if (t === "burn_gusd") gusd -= amt;
+          gyds += getTokenOperationBalanceDelta(t, "GYDS", amt);
+          gyd += getTokenOperationBalanceDelta(t, "GYD", amt);
+          gusd += getTokenOperationBalanceDelta(t, "GUSD", amt);
         }
 
         // Transactions: network-filtered; premines (faucet address 0x…fac3) always pass through
@@ -4594,10 +4600,7 @@ export function registerRoutes(expressApp: Express) {
       case 'eth_getTransactionCount':  return ok('0x0');
       case 'eth_getBalance': {
         const addr = (params[0] || '').toLowerCase();
-        const row = await pgPool.query(
-          `SELECT gyds_balance FROM wallets WHERE LOWER(address)=$1 LIMIT 1`, [addr]
-        ).catch(() => ({ rows: [] }));
-        const bal = Number(row.rows[0]?.gyds_balance ?? 0);
+        const bal = await getUserTokenBalance(pgPool, [addr], "GYDS").catch(() => 0);
         const wei = '0x' + BigInt(Math.floor(bal * 1e18)).toString(16);
         return ok(wei);
       }
@@ -4710,8 +4713,7 @@ export function registerRoutes(expressApp: Express) {
       const amt = Number(op.amount ?? 0);
       const t = op.operation_type ?? "";
       if (!addrBal[addr] && addrBal[addr] !== 0) continue;
-      if (t === "mint_gyds" || t === "premine_gyds" || t === "mint") addrBal[addr] += amt;
-      else if (t === "burn_gyds" || t === "burn") addrBal[addr] -= amt;
+      addrBal[addr] += getTokenOperationBalanceDelta(t, "GYDS", amt);
     }
     for (const tx of txs.rows) {
       const sym = (tx.token_symbol ?? "GYDS").toUpperCase();
