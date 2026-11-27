@@ -36,6 +36,7 @@ import bcrypt from "bcryptjs";
 import { broadcastActivity, issueWsToken } from "./activityFeed";
 import { broadcastTransfer, pollForConfirmation, checkRpcHealth, getChainBalance, testEndpoints, getConfiguredGydsRpcEndpoints } from "./chainRpc";
 import { buildRpcEndpointList, checkRpcEndpoint } from "./infrastructureHealth";
+import { buildNodeRpcUrl, isLoopbackNodeHost, normalizeNodeHost, probeNodeRpc } from "./nodeRpcProbe";
 import { hasAdminRole, hasFounderRole, normalizeRoleNames } from "./roles";
 import { DEFAULT_FAIL2BAN_JAILS } from "./fail2banPresets";
 import {
@@ -896,7 +897,7 @@ export function registerRoutes(expressApp: Express) {
     if (parsed.username || parsed.password || parsed.search || parsed.hash || (parsed.pathname && parsed.pathname !== '/')) {
       return res.status(400).json({ ok: false, error: 'Enter only the node host and port, for example http://203.0.113.10:8545.' });
     }
-    let host = parsed.hostname;
+    let host = normalizeNodeHost(parsed.hostname);
     const port = parsed.port ? parseInt(parsed.port, 10) : 8545;
     if (!Number.isInteger(port) || port < 1 || port > 65535) {
       return res.status(400).json({ ok: false, error: 'RPC port must be between 1 and 65535.' });
@@ -905,10 +906,7 @@ export function registerRoutes(expressApp: Express) {
       return res.status(400).json({ ok: false, error: 'A node IP address or hostname is required.' });
     }
 
-    // Auto-resolve 0.0.0.0 → 127.0.0.1 (bind-all → loopback for connect)
-    if (host === '0.0.0.0' || host === '::' || host === '0:0:0:0:0:0:0:0') host = '127.0.0.1';
-
-    const isLoopback = host === '127.0.0.1' || host === 'localhost' || host === '::1';
+    const isLoopback = isLoopbackNodeHost(host);
 
     // For loopback nodes use the LOCAL: sentinel so the UI shows them as local.
     // Remote nodes keep the node operator's own public key.
@@ -919,6 +917,8 @@ export function registerRoutes(expressApp: Express) {
         : null);
 
     try {
+      const rpcUrl = buildNodeRpcUrl(host, port);
+      const probe = await probeNodeRpc(rpcUrl);
       const row = await storage.insertNode({
         nodeType: nodeType.trim().toLowerCase(),
         hostname: host,
@@ -929,9 +929,12 @@ export function registerRoutes(expressApp: Express) {
         isApproved: true,
         approvedBy: user.id,
         approvedAt: new Date(),
-        isOnline: false,
+        isOnline: probe.online,
+        isSynced: false,
+        ...(probe.online ? { lastHeartbeat: new Date() } : {}),
+        ...(probe.blockHeight === undefined ? {} : { lastBlockHeight: probe.blockHeight }),
       });
-      return res.json({ ok: true, node: row });
+      return res.json({ ok: true, node: row, probe });
     } catch (error: any) {
       console.error('[nodes/add-url] registration failed:', error?.message ?? error);
       return res.status(500).json({
@@ -1081,23 +1084,49 @@ export function registerRoutes(expressApp: Express) {
     res.json(pingHistory.get(req.params.id) ?? []);
   });
 
-  app.post("/api/nodes", requireAuth, async (req, res) => {
-    const user = req.user as any;
-    const isPrivileged = user._isAdmin || user._isFounder;
-    const b = req.body ?? {};
-    // Accept both camelCase (from NodeConfigManager) and snake_case
+  const insertRegisteredNode = async (user: any, body: any) => {
+    const isPrivileged = Boolean(user._isAdmin || user._isFounder);
+    const b = body ?? {};
+    const rawHostname = b.hostname ?? b.ip_address ?? null;
+    const rawIpAddress = b.ipAddress ?? b.ip_address ?? null;
+    const rpcPort = Number(b.rpcPort ?? b.rpc_port ?? 8545);
+    if (!Number.isInteger(rpcPort) || rpcPort < 1 || rpcPort > 65535) {
+      return { error: "RPC port must be between 1 and 65535." } as const;
+    }
+
+    const hostname = rawHostname == null ? null : normalizeNodeHost(String(rawHostname));
+    const ipAddress = rawIpAddress == null ? null : normalizeNodeHost(String(rawIpAddress));
+    const host = ipAddress || hostname;
+    const isLoopback = Boolean(host && isLoopbackNodeHost(String(host)));
+    const probe = isPrivileged && host
+      ? await probeNodeRpc(buildNodeRpcUrl(String(host), rpcPort))
+      : null;
     const row = await storage.insertNode({
-      nodeType:   b.nodeType   ?? b.node_type   ?? 'litenode',
-      hostname:   b.hostname   ?? b.ip_address  ?? null,
-      ipAddress:  b.ipAddress  ?? b.ip_address  ?? null,
-      rpcPort:    b.rpcPort    ?? b.rpc_port    ?? 8545,
-      wireguardPublicKey: b.wireguardPublicKey ?? b.wireguard_public_key ?? null,
+      nodeType: b.nodeType ?? b.node_type ?? 'litenode',
+      hostname,
+      ipAddress,
+      rpcPort,
+      wireguardPublicKey: isLoopback
+        ? `LOCAL:${rpcPort}`
+        : (b.wireguardPublicKey ?? b.wireguard_public_key ?? null),
       userId: user.id,
-      isApproved: isPrivileged ? true : (b.isApproved ?? b.is_approved ?? false),
+      // Only an admin/founder can approve a node; client-supplied approval is ignored.
+      isApproved: isPrivileged,
       approvedBy: isPrivileged ? user.id : null,
       approvedAt: isPrivileged ? new Date() : null,
+      isOnline: probe?.online ?? false,
+      isSynced: false,
+      ...(probe?.online ? { lastHeartbeat: new Date() } : {}),
+      ...(probe?.blockHeight === undefined ? {} : { lastBlockHeight: probe.blockHeight }),
     });
-    res.json(row);
+    return { row, probe };
+  };
+
+  app.post("/api/nodes", requireAuth, async (req, res) => {
+    const user = req.user as any;
+    const result = await insertRegisteredNode(user, req.body);
+    if ("error" in result) return res.status(400).json({ error: result.error });
+    res.json(result.probe ? { ...result.row, probe: result.probe } : result.row);
     storage.awardXpOnce(user.id, 'first_node', 200, 'First node installed on GYDSchain! +200 XP').catch(() => {});
   });
 
@@ -1109,20 +1138,9 @@ export function registerRoutes(expressApp: Express) {
   });
   app.post("/api/node-installations", requireAuth, async (req, res) => {
     const user = req.user as any;
-    const isPrivileged = user._isAdmin || user._isFounder;
-    const b = req.body ?? {};
-    const row = await storage.insertNode({
-      nodeType:   b.nodeType   ?? b.node_type   ?? 'litenode',
-      hostname:   b.hostname   ?? b.ip_address  ?? null,
-      ipAddress:  b.ipAddress  ?? b.ip_address  ?? null,
-      rpcPort:    b.rpcPort    ?? b.rpc_port    ?? 8545,
-      wireguardPublicKey: b.wireguardPublicKey ?? b.wireguard_public_key ?? null,
-      userId: user.id,
-      isApproved: isPrivileged ? true : (b.isApproved ?? b.is_approved ?? false),
-      approvedBy: isPrivileged ? user.id : null,
-      approvedAt: isPrivileged ? new Date() : null,
-    });
-    res.json(row);
+    const result = await insertRegisteredNode(user, req.body);
+    if ("error" in result) return res.status(400).json({ error: result.error });
+    res.json(result.probe ? { ...result.row, probe: result.probe } : result.row);
     storage.awardXpOnce(user.id, 'first_node', 200, 'First node installed on GYDSchain! +200 XP').catch(() => {});
   });
   app.delete("/api/node-installations/:id", requireAuth, async (req, res) => {
@@ -4919,30 +4937,17 @@ export function registerRoutes(expressApp: Express) {
       const node = rows.rows[0];
       const host = node.ip_address || node.hostname;
       if (!host) return res.status(400).json({ error: 'Node has no IP address or hostname configured' });
-      const port = node.rpc_port || 8545;
-      const rpcUrl = `http://${host}:${port}`;
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 5000);
-      try {
-        const rpcRes = await fetch(rpcUrl, {
-          method: 'POST',
-          signal: controller.signal,
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ jsonrpc: '2.0', method: 'eth_blockNumber', params: [], id: 1 }),
-        });
-        clearTimeout(timer);
-        const rpcData = await rpcRes.json().catch(() => ({})) as any;
-        const blockHex = rpcData?.result;
-        const blockHeight = blockHex ? parseInt(blockHex, 16) : undefined;
-        const updates: Record<string, any> = { isOnline: true, lastHeartbeat: new Date() };
-        if (blockHeight !== undefined) { updates.lastBlockHeight = blockHeight; updates.syncProgress = 100; updates.isSynced = true; }
-        await storage.updateNode(id, updates);
-        res.json({ ok: true, online: true, blockHeight, rpcUrl });
-      } catch (fetchErr: any) {
-        clearTimeout(timer);
-        await storage.updateNode(id, { isOnline: false });
-        res.json({ ok: false, online: false, error: fetchErr.name === 'AbortError' ? 'Timeout (5s)' : fetchErr.message, rpcUrl });
+      const port = Number(node.rpc_port || 8545);
+      if (!Number.isInteger(port) || port < 1 || port > 65535) {
+        return res.status(400).json({ error: 'Node has an invalid RPC port configured' });
       }
+      const rpcUrl = buildNodeRpcUrl(String(host), port);
+      const probe = await probeNodeRpc(rpcUrl);
+      const updates: Record<string, any> = probe.online
+        ? { isOnline: true, lastHeartbeat: new Date(), ...(probe.blockHeight === undefined ? {} : { lastBlockHeight: probe.blockHeight }) }
+        : { isOnline: false };
+      await storage.updateNode(id, updates);
+      res.json({ ok: probe.online, online: probe.online, blockHeight: probe.blockHeight, latencyMs: probe.latencyMs, error: probe.error, rpcUrl });
     } catch (e: any) {
       res.status(500).json({ error: e.message });
     }
@@ -6581,35 +6586,22 @@ export function registerRoutes(expressApp: Express) {
 
       await Promise.all(nodes.map(async (node: any) => {
         const host = node.ip_address || node.hostname;
-        const port = node.rpc_port || 8545;
-        const rpcUrl = `http://${host}:${port}`;
+        const port = Number(node.rpc_port || 8545);
+        const rpcUrl = buildNodeRpcUrl(String(host), port);
         const wasOnline = Boolean(node.is_online);
-        let nowOnline = false;
-        let blockHeight: number | undefined;
-
-        try {
-          const ctrl = new AbortController();
-          const timer = setTimeout(() => ctrl.abort(), 5000);
-          const rpcRes = await fetch(rpcUrl, {
-            method: 'POST', signal: ctrl.signal,
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ jsonrpc: '2.0', method: 'eth_blockNumber', params: [], id: 1 }),
-          });
-          clearTimeout(timer);
-          const rpcData = await rpcRes.json().catch(() => ({})) as any;
-          const bh = rpcData?.result ? parseInt(rpcData.result, 16) : undefined;
-          blockHeight = bh;
-          nowOnline = true;
+        const probe = await probeNodeRpc(rpcUrl);
+        const nowOnline = probe.online;
+        const blockHeight = probe.blockHeight;
+        if (probe.online) {
           const upd: Record<string, any> = { isOnline: true, lastHeartbeat: new Date() };
-          if (bh !== undefined) { upd.lastBlockHeight = bh; upd.isSynced = true; upd.syncProgress = 100; }
+          if (blockHeight !== undefined) upd.lastBlockHeight = blockHeight;
           await storage.updateNode(String(node.id), upd).catch(() => {});
-        } catch {
-          nowOnline = false;
+        } else {
           await storage.updateNode(String(node.id), { isOnline: false }).catch(() => {});
         }
 
         const label = `${node.node_type} @ ${host}`;
-        results.push(`${label}: ${nowOnline ? `✓ block #${blockHeight ?? '?'}` : '✗ unreachable'}`);
+        results.push(`${label}: ${nowOnline ? `✓ block #${blockHeight ?? '?'}` : `✗ unreachable${probe.error ? ` (${probe.error})` : ''}`}`);
 
         // Alert on status change
         if (wasOnline && !nowOnline) {

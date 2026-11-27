@@ -119,13 +119,26 @@ export const NodeConfigManager = () => {
     setSaving(true);
     const { hostname, port } = parseRpcUrl(newNodeRpc);
     try {
-      await api.post('/api/nodes', {
+      const result: any = await api.post('/api/nodes', {
         nodeType: newNodeType,
         hostname:  hostname  ?? undefined,
         rpcPort:   port      ?? 8545,
         isApproved: (isFounder || isAdmin) ? true : false,
       });
-      toast({ title: '✅ Node registered', description: `${newNodeType} added successfully` });
+      if (result?.probe?.online) {
+        toast({
+          title: '✅ Node registered and online',
+          description: `${result.probe.rpcUrl} · block #${result.probe.blockHeight ?? '?'}`,
+        });
+      } else if (result?.probe) {
+        toast({
+          title: 'Node saved but unreachable',
+          description: `${result.probe.error ?? 'No valid RPC response.'} Check that this app server can reach the node address and RPC port.`,
+          variant: 'destructive',
+        });
+      } else {
+        toast({ title: '✅ Node registered', description: `${newNodeType} added successfully` });
+      }
       setAddDialogOpen(false);
       fetchNodes();
     } catch (error: any) {

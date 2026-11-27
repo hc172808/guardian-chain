@@ -999,7 +999,20 @@ const AdminContent = () => {
       });
       const data = await res.json();
       if (!res.ok || !data.ok) throw new Error(data.error ?? 'Failed to add node');
-      toast({ title: '✅ Node added', description: `${addNodeType} → ${addNodeUrl.trim()}` });
+      if (data.probe?.online) {
+        toast({
+          title: '✅ Node added and online',
+          description: `${addNodeType} → ${data.probe.rpcUrl} · block #${data.probe.blockHeight ?? '?'}`,
+        });
+      } else if (data.probe) {
+        toast({
+          title: 'Node saved but unreachable',
+          description: `${data.probe.error ?? 'No valid RPC response.'} Check that this app server can reach the node address and RPC port.`,
+          variant: 'destructive',
+        });
+      } else {
+        toast({ title: 'Node added', description: `${addNodeType} → ${addNodeUrl.trim()}` });
+      }
       setAddNodeUrl('');
       setAddNodeWireguardKey('');
       setShowAddNodeForm(false);

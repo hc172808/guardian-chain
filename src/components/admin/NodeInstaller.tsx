@@ -228,6 +228,7 @@ export function NodeInstaller() {
     if (!selectedNodes.length) return;
     setRegistering(true);
     const names: string[] = [];
+    const unreachable: string[] = [];
     try {
       for (const n of selectedNodes) {
         if (n.id === 'termux') continue;
@@ -245,12 +246,21 @@ export function NodeInstaller() {
             wgEndpoint,
           }),
         });
-        if (res.ok) names.push(n.label);
+        const result = await res.json().catch(() => ({}));
+        if (res.ok) {
+          names.push(n.label);
+          if (result.probe && !result.probe.online) {
+            unreachable.push(`${n.label}: ${result.probe.error ?? 'RPC unreachable'}`);
+          }
+        }
       }
       setRegistered(names);
       toast({
         title: `${names.length} node${names.length > 1 ? 's' : ''} registered`,
-        description: `${names.join(', ')} — now visible in the Approve Nodes tab.`,
+        description: unreachable.length
+          ? `${names.join(', ')} saved; unreachable from this server: ${unreachable.join('; ')}. Check RPC binding, firewall, and LAN reachability.`
+          : `${names.join(', ')} — now visible in the Approve Nodes tab.`,
+        variant: unreachable.length ? 'destructive' : undefined,
       });
     } catch (e: any) {
       toast({ title: 'Registration failed', description: e.message, variant: 'destructive' });
