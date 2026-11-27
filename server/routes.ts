@@ -34,7 +34,23 @@ import fs from "fs";
 import os from "os";
 import bcrypt from "bcryptjs";
 import { broadcastActivity, issueWsToken } from "./activityFeed";
-import { broadcastTransfer, pollForConfirmation, checkRpcHealth, getChainBalance, testEndpoints, getConfiguredGydsRpcEndpoints } from "./chainRpc";
+import {
+  broadcastTransfer,
+  pollForConfirmation,
+  checkRpcHealth,
+  getChainBalance,
+  testEndpoints,
+  getConfiguredGydsRpcEndpoints,
+  normalizeGydsNetwork,
+  ConfiguredRpcUnavailableError,
+  RpcMethodError,
+} from "./chainRpc";
+import {
+  getPublicBlockByHeight,
+  getPublicTransactionByHash,
+  InvalidPublicChainApiRequestError,
+  submitSignedTransaction,
+} from "./publicChainApi";
 import { buildRpcEndpointList, checkRpcEndpoint } from "./infrastructureHealth";
 import { buildNodeRpcUrl, isLoopbackNodeHost, normalizeNodeHost, probeNodeRpc } from "./nodeRpcProbe";
 import { hasAdminRole, hasFounderRole, normalizeRoleNames } from "./roles";
@@ -1246,18 +1262,23 @@ export function registerRoutes(expressApp: Express) {
   // the frontend (BurnMintManager) expects the snake_case shape it POSTs with.
   // Map + coerce numeric strings to numbers here so the History tab doesn't
   // crash on `op.operation_type.toUpperCase()` against an undefined field.
-  const toSnakeOperation = (r: any) => ({
-    id: r.id,
-    operation_type: r.operationType ?? r.operation_type,
-    amount: Number(r.amount),
-    usdt_amount: Number(r.usdtAmount ?? r.usdt_amount ?? 0),
-    wallet_address: r.walletAddress ?? r.wallet_address,
-    tx_hash: r.txHash ?? r.tx_hash,
-    created_by: r.createdBy ?? r.created_by,
-    created_at: r.createdAt ?? r.created_at,
-    status: r.status,
-    network: r.network,
-  });
+  const toSnakeOperation = (r: any) => {
+    const onChain = Boolean(r.onChain ?? r.on_chain);
+    return {
+      id: r.id,
+      operation_type: r.operationType ?? r.operation_type,
+      amount: Number(r.amount),
+      usdt_amount: Number(r.usdtAmount ?? r.usdt_amount ?? 0),
+      wallet_address: r.walletAddress ?? r.wallet_address,
+      tx_hash: onChain ? (r.txHash ?? r.tx_hash) : null,
+      created_by: r.createdBy ?? r.created_by,
+      created_at: r.createdAt ?? r.created_at,
+      status: r.status,
+      network: r.network,
+      on_chain: onChain,
+      on_chain_error: r.onChainError ?? r.on_chain_error ?? null,
+    };
+  };
 
   app.get("/api/token-operations", async (_req, res) => {
     const data = await storage.getTokenOperations();
@@ -1266,27 +1287,28 @@ export function registerRoutes(expressApp: Express) {
 
   app.post("/api/token-operations", requireAdmin, async (req, res) => {
     const user = req.user as any;
-    const { operation_type, usdt_amount, wallet_address, tx_hash, amount, ...rest } = req.body;
+    const body = req.body ?? {};
+    const { operation_type, usdt_amount, wallet_address, tx_hash, amount, ...rest } = body;
     const opType = operation_type ?? rest.operationType;
 
     let finalTxHash = tx_hash ?? rest.txHash;
     let onChain = false;
     let onChainError: string | undefined;
-    const reqNetwork = (["mainnet","testnet","devnet"].includes(req.body.network)
-      ? req.body.network : "mainnet") as "mainnet" | "testnet" | "devnet";
-    const targetAddress = (wallet_address ?? rest.walletAddress ?? "").toLowerCase();
+    const reqNetwork = (["mainnet","testnet","devnet"].includes(body.network)
+      ? body.network : "mainnet") as "mainnet" | "testnet" | "devnet";
+    const targetAddress = String(wallet_address ?? rest.walletAddress ?? "").trim().toLowerCase();
 
     // The treasury RPC is currently configured for Mainnet only. Never route
     // a Testnet/Devnet mint through it: that could move real Mainnet funds while
     // the admin expects a credit on another network.
-    if (opType === "mint" && wallet_address && amount) {
+    if (opType === "mint" && targetAddress && amount) {
       if (reqNetwork !== "mainnet") {
         onChainError = `Treasury transfers are currently available on Mainnet only; no real ${reqNetwork} transfer was sent.`;
       } else if (!hasTreasuryKey()) {
         onChainError = "Treasury transfer is not configured; no real blockchain transfer was sent.";
       } else {
         try {
-          const result = await sendTreasuryTransfer(wallet_address, Number(amount));
+          const result = await sendTreasuryTransfer(targetAddress, Number(amount));
           finalTxHash = result.txHash;
           onChain = true;
         } catch (err: any) {
@@ -1304,28 +1326,27 @@ export function registerRoutes(expressApp: Express) {
       amount,
       operationType: opType,
       usdtAmount: usdt_amount ?? rest.usdtAmount ?? 0,
-      walletAddress: wallet_address ?? rest.walletAddress,
-      txHash: finalTxHash,
+      walletAddress: targetAddress,
+      txHash: onChain ? finalTxHash : null,
       createdBy: user.id,
       network: reqNetwork,
+      onChain,
+      onChainError: onChainError ?? null,
     });
 
-    // Mirror the operation into the in-memory test-node balance trie. This
-    // does not replace a real transfer on a public chain.
-    if (targetAddress && amount) {
+    // Only explicit test networks update the simulator. Mainnet ledger entries
+    // must never be reflected as public-chain balances.
+    if (reqNetwork !== "mainnet" && targetAddress && amount) {
       const amtNum = parseFloat(String(amount));
       if (amtNum > 0) {
         const tokenKey: "GYDS" | "GYD" | "GUSD" =
           opType?.includes("gusd") ? "GUSD" : opType?.includes("gyd") && !opType?.includes("gyds") ? "GYD" : "GYDS";
         const amountWei = BigInt(Math.round(amtNum * 1e18));
-        // Premines go to all networks (genesis allocation); regular mints only to the requested network
-        const networks: Array<"mainnet" | "testnet" | "devnet"> =
-          opType?.includes("premine") ? ["mainnet", "testnet", "devnet"] : [reqNetwork];
-        for (const net of networks) creditAddress(net, targetAddress, tokenKey, amountWei);
+        creditAddress(reqNetwork, targetAddress, tokenKey, amountWei);
       }
     }
 
-    res.json({ ...toSnakeOperation(row), on_chain: onChain, on_chain_error: onChainError });
+    res.json(toSnakeOperation(row));
   });
 
   // ── Treasury (real on-chain mint funding source) ───────────────────────────
@@ -5911,32 +5932,64 @@ export function registerRoutes(expressApp: Express) {
     catch (e: any) { res.status(500).json({ error: e.message }); }
   });
 
-  // ── REST API v1: Missing Endpoints ─────────────────────────────────────────
-  app.get("/v1/blocks/:height", async (req, res) => {
+  // ── REST API v1: configured-chain data ────────────────────────────────────
+  const sendPublicChainApiError = (res: Response, error: any) => {
+    if (error instanceof InvalidPublicChainApiRequestError) {
+      return res.status(400).json({ error: error.message });
+    }
+    if (error instanceof ConfiguredRpcUnavailableError) {
+      return res.status(503).json({ error: error.message });
+    }
+    if (error instanceof RpcMethodError) {
+      return res.status(502).json({
+        error: "The configured chain RPC rejected the request.",
+        detail: error.message,
+      });
+    }
+    console.error("[v1 chain API] configured RPC returned invalid data:", error?.message ?? error);
+    return res.status(502).json({ error: "The configured chain RPC returned invalid data." });
+  };
+
+  app.get("/v1/blocks/:height", rpcLimiter, async (req, res) => {
+    const network = normalizeGydsNetwork(req.query.network);
+    if (!network) return res.status(400).json({ error: "network must be mainnet, testnet, or devnet" });
+    if (!/^(0|[1-9]\d*)$/.test(req.params.height)) {
+      return res.status(400).json({ error: "invalid block height" });
+    }
+    const height = Number(req.params.height);
+    if (!Number.isSafeInteger(height)) return res.status(400).json({ error: "invalid block height" });
     try {
-      const height = parseInt(req.params.height);
-      if (isNaN(height) || height < 1) return res.status(400).json({ error: "invalid block height" });
-      const block = await (storage as any).getBlockByHeight(height);
-      if (!block) return res.status(404).json({ error: "block not found" });
-      res.json(block);
-    } catch (e: any) { res.status(500).json({ error: e.message }); }
+      const block = await getPublicBlockByHeight(height, network);
+      if (!block) return res.status(404).json({ error: "block not found on the selected network" });
+      return res.json(block);
+    } catch (error: any) {
+      return sendPublicChainApiError(res, error);
+    }
   });
 
-  app.get("/v1/tx/:hash", async (req, res) => {
+  app.get("/v1/tx/:hash", rpcLimiter, async (req, res) => {
+    const network = normalizeGydsNetwork(req.query.network);
+    if (!network) return res.status(400).json({ error: "network must be mainnet, testnet, or devnet" });
     try {
-      const tx = await (storage as any).getTxByHash(req.params.hash);
-      if (!tx) return res.status(404).json({ error: "transaction not found" });
-      res.json(tx);
-    } catch (e: any) { res.status(500).json({ error: e.message }); }
+      const transaction = await getPublicTransactionByHash(req.params.hash, network);
+      if (!transaction) return res.status(404).json({ error: "transaction not found on the selected network" });
+      return res.json(transaction);
+    } catch (error: any) {
+      return sendPublicChainApiError(res, error);
+    }
   });
 
-  app.post("/v1/transactions/submit", async (req, res) => {
+  app.post("/v1/transactions/submit", rpcLimiter, async (req, res) => {
+    const body = req.body ?? {};
+    const network = normalizeGydsNetwork(body.network ?? req.query.network);
+    if (!network) return res.status(400).json({ error: "network must be mainnet, testnet, or devnet" });
+    const signedTransaction = body.signed_tx ?? body.raw;
     try {
-      const { signed_tx, raw } = req.body;
-      const tx = signed_tx || raw;
-      if (!tx) return res.status(400).json({ error: "signed_tx required" });
-      res.json(await (storage as any).submitTransaction(tx));
-    } catch (e: any) { res.status(500).json({ error: e.message }); }
+      const result = await submitSignedTransaction(signedTransaction, network);
+      return res.json(result);
+    } catch (error: any) {
+      return sendPublicChainApiError(res, error);
+    }
   });
 
   app.get("/v1/pools", async (_req, res) => {

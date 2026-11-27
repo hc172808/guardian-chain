@@ -43,6 +43,31 @@ interface JsonRpcResponse {
   error?: { message?: string; code?: number; data?: unknown };
 }
 
+export type GydsNetwork = "mainnet" | "testnet" | "devnet";
+
+export const GYDS_CHAIN_IDS: Record<GydsNetwork, number> = {
+  mainnet: 198282,
+  testnet: 198281,
+  devnet: 198283,
+};
+
+export class ConfiguredRpcUnavailableError extends Error {
+  constructor(network: GydsNetwork) {
+    super(`No healthy configured ${network} RPC endpoint is available.`);
+    this.name = "ConfiguredRpcUnavailableError";
+  }
+}
+
+export class RpcMethodError extends Error {
+  readonly code?: number;
+
+  constructor(message: string, code?: number) {
+    super(message);
+    this.name = "RpcMethodError";
+    this.code = code;
+  }
+}
+
 async function rpcCall(url: string, method: string, params: any[] = []): Promise<any> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
@@ -53,8 +78,12 @@ async function rpcCall(url: string, method: string, params: any[] = []): Promise
       body: JSON.stringify({ jsonrpc: "2.0", method, params, id: 1 }),
       signal: controller.signal,
     });
+    if (res.ok === false) throw new Error(`RPC returned HTTP ${res.status}.`);
     const json = await res.json() as JsonRpcResponse;
-    if (json.error) throw new Error(json.error.message ?? JSON.stringify(json.error));
+    if (json.error) throw new RpcMethodError(json.error.message ?? "RPC method failed.", json.error.code);
+    if (!json || typeof json !== "object" || !Object.prototype.hasOwnProperty.call(json, "result")) {
+      throw new Error("RPC returned a malformed JSON-RPC response.");
+    }
     return json.result;
   } finally {
     clearTimeout(timer);
@@ -81,8 +110,10 @@ function isKnownSimulatedClientVersion(value: unknown): boolean {
 }
 
 function getConfiguredChainId(): number {
-  if (process.env.GYDS_NETWORK?.toLowerCase() === "testnet") return 198281;
-  return 198282;
+  const network = process.env.GYDS_NETWORK?.trim().toLowerCase();
+  return network && network in GYDS_CHAIN_IDS
+    ? GYDS_CHAIN_IDS[network as GydsNetwork]
+    : GYDS_CHAIN_IDS.mainnet;
 }
 
 export async function assertHealthyLocalGydsRpc(
@@ -115,8 +146,10 @@ export async function assertHealthyLocalGydsRpc(
   }
 }
 
-async function ensureHealthyLocalGydsRpc(endpoint: string): Promise<void> {
-  const expectedChainId = getConfiguredChainId();
+async function ensureHealthyLocalGydsRpc(
+  endpoint: string,
+  expectedChainId = getConfiguredChainId(),
+): Promise<void> {
   const cacheKey = `${endpoint}|${expectedChainId}`;
   const cached = localRpcHealth.get(cacheKey);
   if (cached && Date.now() - cached.checkedAt < LOCAL_HEALTH_CACHE_MS) {
@@ -190,6 +223,96 @@ export async function callConfiguredGydsRpc(
     }
   }
   throw new Error(`Configured GYDS mainnet RPC endpoints failed: ${errors.join("; ")}`);
+}
+
+export function normalizeGydsNetwork(value?: unknown): GydsNetwork | null {
+  const candidate = value === undefined || value === null || value === ""
+    ? (process.env.GYDS_NETWORK || "mainnet")
+    : value;
+  if (typeof candidate !== "string") return null;
+  const network = candidate.trim().toLowerCase();
+  if (network === "mainnet" || network === "testnet" || network === "devnet") return network;
+  return null;
+}
+
+function getConfiguredRpcEndpointsForNetwork(network: GydsNetwork): string[] {
+  if (network === "mainnet") return getConfiguredGydsRpcEndpoints();
+
+  const configured = network === "testnet"
+    ? [
+        process.env.GYDS_TESTNET_RPC_URL,
+        ...(process.env.GYDS_TESTNET_RPC_BACKUP_URLS ?? "").split(","),
+      ]
+    : [
+        process.env.GYDS_DEVNET_RPC_URL,
+        ...(process.env.GYDS_DEVNET_RPC_BACKUP_URLS ?? "").split(","),
+      ];
+
+  return [...new Set(configured.map((url) => url?.trim()).filter((url): url is string => Boolean(url)))];
+}
+
+async function assertConfiguredEndpointNetwork(
+  endpoint: string,
+  expectedChainId: number,
+): Promise<void> {
+  if (isLoopbackRpcEndpoint(endpoint)) {
+    await ensureHealthyLocalGydsRpc(endpoint, expectedChainId);
+    return;
+  }
+
+  const chainId = parseRpcQuantity(await rpcCall(endpoint, "eth_chainId"));
+  if (chainId === null || chainId !== BigInt(expectedChainId)) {
+    throw new Error("The configured RPC reports the wrong chain ID.");
+  }
+  const clientVersion = await rpcCall(endpoint, "web3_clientVersion");
+  if (isKnownSimulatedClientVersion(clientVersion)) {
+    throw new Error("The configured RPC identifies as a simulated development node.");
+  }
+}
+
+/**
+ * Read or broadcast through explicitly configured endpoints for one GYDS
+ * network. Network identity is verified before returning any chain data.
+ */
+export async function callGydsRpcForNetwork(
+  network: GydsNetwork,
+  method: string,
+  params: any[] = [],
+): Promise<{ result: any; endpoint: string; chainId: number }> {
+  const endpoints = getConfiguredRpcEndpointsForNetwork(network);
+  if (!endpoints.length) throw new ConfiguredRpcUnavailableError(network);
+
+  for (const endpoint of endpoints) {
+    try {
+      const expectedChainId = GYDS_CHAIN_IDS[network];
+      await assertConfiguredEndpointNetwork(endpoint, expectedChainId);
+      const result = await rpcCall(endpoint, method, params);
+      return { result, endpoint, chainId: expectedChainId };
+    } catch (error) {
+      // A node's explicit submission rejection is authoritative. Do not retry
+      // a transaction broadcast against another endpoint after that response.
+      if (method === "eth_sendRawTransaction" && error instanceof RpcMethodError) {
+        throw error;
+      }
+    }
+  }
+
+  throw new ConfiguredRpcUnavailableError(network);
+}
+
+export async function broadcastRawTransactionForNetwork(
+  network: GydsNetwork,
+  rawTransaction: string,
+): Promise<{ txHash: string; endpoint: string; chainId: number }> {
+  const { result, endpoint, chainId } = await callGydsRpcForNetwork(
+    network,
+    "eth_sendRawTransaction",
+    [rawTransaction],
+  );
+  if (typeof result !== "string" || !/^0x[a-fA-F0-9]{64}$/.test(result)) {
+    throw new RpcMethodError("RPC returned an invalid transaction hash.");
+  }
+  return { txHash: result, endpoint, chainId };
 }
 
 export async function getChainBlockNumber(): Promise<number | null> {

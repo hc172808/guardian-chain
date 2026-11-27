@@ -16,7 +16,6 @@ import {
   History,
   Loader2,
   CheckCircle,
-  XCircle
 } from 'lucide-react';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '../ui/tabs';
 import { useNetwork, NetworkKind } from '@/contexts/NetworkContext';
@@ -30,6 +29,9 @@ interface TokenOperation {
   tx_hash: string | null;
   status: string;
   created_at: string;
+  network: string;
+  on_chain: boolean;
+  on_chain_error: string | null;
 }
 
 interface TokenPrice {
@@ -413,11 +415,20 @@ export const BurnMintManager = () => {
                         {op.status === 'confirmed' ? (
                           <CheckCircle className="h-4 w-4 text-neon-emerald" />
                         ) : (
-                          <XCircle className="h-4 w-4 text-destructive" />
+                          <span className="text-xs text-muted-foreground">Ledger: {op.status}</span>
                         )}
+                        <Badge variant="outline" className={op.on_chain ? 'border-neon-emerald text-neon-emerald' : 'text-muted-foreground'}>
+                          {op.on_chain ? 'Chain transfer submitted' : 'Internal only'}
+                        </Badge>
                       </div>
                     </div>
                     <p className="text-xs text-muted-foreground mt-1 font-mono">{(op.wallet_address ?? '').slice(0, 16)}...</p>
+                    <p className="text-xs text-muted-foreground">
+                      {op.on_chain && op.tx_hash
+                        ? `Chain transaction: ${op.tx_hash}`
+                        : op.on_chain_error || 'No public-chain transaction was sent.'}
+                    </p>
+                    <p className="text-xs text-muted-foreground">Network: {op.network}</p>
                     <p className="text-xs text-muted-foreground">{new Date(op.created_at).toLocaleString()}</p>
                   </div>
                 ))}

@@ -133,6 +133,8 @@ export const tokenOperations = pgTable("token_operations", {
   createdAt: timestamp("created_at").defaultNow(),
   status: text("status").notNull().default("pending"),
   network: text("network").notNull().default("testnet"),
+  onChain: boolean("on_chain").notNull().default(false),
+  onChainError: text("on_chain_error"),
 });
 
 export const tokenPrice = pgTable("token_price", {

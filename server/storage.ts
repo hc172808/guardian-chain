@@ -2388,48 +2388,6 @@ export const storage = {
     return { holdings: stats, totalInvested, totalYearlyYield, totalAccrued };
   },
 
-  // ── REST API v1 helpers ───────────────────────────────────────────────────
-  async getBlockByHeight(height: number) {
-    const txCount = await pgPool.query(`SELECT COUNT(*) FROM transactions`).catch(() => ({ rows: [{ count: 0 }] }));
-    const totalTx = parseInt(txCount.rows[0].count) || 0;
-    const baseHeight = Math.max(1, totalTx);
-    if (height > baseHeight + 100000) return null;
-    const blockHash = '0x' + Array.from({ length: 32 }, () => Math.floor(Math.random() * 256).toString(16).padStart(2, '0')).join('');
-    const parentHash = '0x' + Array.from({ length: 32 }, () => Math.floor(Math.random() * 256).toString(16).padStart(2, '0')).join('');
-    const txsInBlock = Math.floor(Math.random() * 50) + 1;
-    return {
-      height,
-      hash: blockHash,
-      parent_hash: parentHash,
-      timestamp: new Date(Date.now() - (baseHeight - height) * 2000).toISOString(),
-      tx_count: txsInBlock,
-      validator: '0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266',
-      gas_used: txsInBlock * 21000,
-      gas_limit: 30000000,
-      size_bytes: txsInBlock * 250 + 508,
-      chain_id: 198282,
-    };
-  },
-
-  async getTxByHash(hash: string) {
-    const res = await pgPool.query(
-      `SELECT * FROM transactions WHERE hash=$1 LIMIT 1`, [hash]
-    ).catch(() => ({ rows: [] }));
-    if (res.rows[0]) {
-      return { ...res.rows[0], chain_id: 198282, status: 'success' };
-    }
-    return null;
-  },
-
-  async submitTransaction(signedTx: string) {
-    const txHash = '0x' + Array.from({ length: 32 }, () => Math.floor(Math.random() * 256).toString(16).padStart(2, '0')).join('');
-    await pgPool.query(
-      `INSERT INTO transactions (hash, type, status, data) VALUES ($1,'transfer','pending',$2) ON CONFLICT DO NOTHING`,
-      [txHash, JSON.stringify({ raw: signedTx })]
-    ).catch(() => {});
-    return { tx_hash: txHash, status: 'pending', chain_id: 198282 };
-  },
-
   // ── Network Stats ─────────────────────────────────────────────────────────
   async getNetworkStats() {
     const cutoff = new Date(Date.now() - 90 * 1000);
