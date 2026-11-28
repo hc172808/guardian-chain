@@ -16,14 +16,14 @@ title = "GUSD guardian dollar coin logo"
 id = "LwCjXzBe2ZrPs4hFh1-0w"
 uri = "file://m-d-fix.md"
 type = "text"
-title = "Mock and demo implementation backlog"
-description = "Prioritized inventory of synthetic data, demo behavior, and incomplete implementations, with concrete replacement work."
+title = "Mock and Simulation Audit"
+description = "Source-reviewed checklist of production-facing simulations, missing real integrations, risks, replacement needs, and verification checks."
 logical_id = "cc622e87-1643-4855-adf0-031c741b0c7d"
-content_hash = "sha256:e49ba64e2ae12a80cf75f920f702f0f7c22ed104b2fd603cf217e13aaadbb387"
-size = 8931
-mtime_ms = 1795753575002
-storage_uri = "gcs://replit-rams-assets-picard/rams/assets/repl:c49dbc84-af6f-40d2-985a-5c2bc166cf41/cc622e87-1643-4855-adf0-031c741b0c7d/2332d465-c66d-4d93-83e0-2d76e89ad380"
-storage_version_token = "1795753798768666"
+content_hash = "sha256:727f28d7264df8331dc94b4f1479106907c0f1f711329a2205a421f3ebaec840"
+size = 25651
+mtime_ms = 1795830345066
+storage_uri = "gcs://replit-rams-assets-picard/rams/assets/repl:90f3d15a-8823-45ee-ac50-fdd8b31dd12a/cc622e87-1643-4855-adf0-031c741b0c7d/181ad652-56b4-4e5f-a612-30cc6dad5b19"
+storage_version_token = "1795830378922537"
 content_type = "text/markdown"
 
 [[outputs]]
