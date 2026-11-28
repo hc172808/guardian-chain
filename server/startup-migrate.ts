@@ -588,11 +588,15 @@ export async function startupMigrate(pool: Pool): Promise<void> {
       created_by     TEXT,
       created_at     TIMESTAMPTZ DEFAULT NOW(),
       status         TEXT DEFAULT 'pending' NOT NULL,
-      network        TEXT DEFAULT 'mainnet'
+      network        TEXT DEFAULT 'mainnet',
+      on_chain       BOOLEAN NOT NULL DEFAULT false,
+      on_chain_error TEXT
     )
   `);
-  // Ensure network column exists on pre-existing tables
+  // Ensure newer operation state columns exist on pre-existing tables.
   await run("token_operations-network", `ALTER TABLE token_operations ADD COLUMN IF NOT EXISTS network TEXT DEFAULT 'mainnet'`);
+  await run("token_operations-on-chain", `ALTER TABLE token_operations ADD COLUMN IF NOT EXISTS on_chain BOOLEAN NOT NULL DEFAULT false`);
+  await run("token_operations-on-chain-error", `ALTER TABLE token_operations ADD COLUMN IF NOT EXISTS on_chain_error TEXT`);
 
   // ── 9. Validator tables ──────────────────────────────────────────────────────
   await run("network_validators", `

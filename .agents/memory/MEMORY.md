@@ -11,6 +11,7 @@
 - [Admin camelCase](admin-camelcase.md) — Drizzle returns camelCase; NodeInstallation interface and nodes tab now use nodeType, isApproved, isSynced, wireguardPublicKey, createdAt.
 - [Test nodes](test-nodes.md) — Dashboard RPC simulator uses 8547; installed mainnet RPC keeps 8545. Validator has custom JSON-RPC methods and /validators endpoint.
 - [Testnet coin symbols](testnet-coin-symbols.md) — testnet displays TGYDS/TGYD; mainnet remains GYDS/GYD, with canonical operation identifiers preserved.
+- [Mainnet genesis recipients](genesis-mainnet-scope.md) — the six treasury recipient wallets are mainnet-only; testnet/devnet funding stays separate from dashboard pre-mints.
 - [Tokens table creator](tokens-creator.md) — tokens table uses creator_id (no FK to users), not user_id. Use LEFT JOIN + coalesce for leaderboard queries.
 - [XP leaderboard](xp-leaderboard.md) — user_xp, xp_events, achievements, user_achievements tables pushed via raw SQL (db:push has TTY issue). Storage methods use pgPool directly.
 - [Replit migration](replit-migration.md) — db:push needs TTY; use `drizzle-kit generate` then pipe SQL to psql instead. Supabase client.ts is already a shim routing to Express API — no real Supabase keys needed.

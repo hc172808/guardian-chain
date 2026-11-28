@@ -3960,7 +3960,9 @@ export function registerRoutes(expressApp: Express) {
     const ops = await pgPool.query(
       `SELECT LOWER(wallet_address) AS addr, operation_type, SUM(amount::numeric) AS total
          FROM token_operations
-        WHERE status = 'confirmed' AND LOWER(wallet_address) = ANY($1::text[])
+        WHERE status = 'confirmed'
+          AND COALESCE(network, 'mainnet') = 'mainnet'
+          AND LOWER(wallet_address) = ANY($1::text[])
         GROUP BY 1, 2`,
       [addresses]
     );
@@ -3971,6 +3973,7 @@ export function registerRoutes(expressApp: Express) {
          FROM transactions
         WHERE status = 'confirmed'
           AND UPPER(COALESCE(token_symbol,'GYD')) = 'GYDS'
+          AND COALESCE(network, 'mainnet') = 'mainnet'
           AND (LOWER(from_address) = ANY($1::text[]) OR LOWER(to_address) = ANY($1::text[]))`,
       [addresses]
     );
@@ -4362,7 +4365,7 @@ export function registerRoutes(expressApp: Express) {
     const network = requestedNetwork as (typeof ALL_NETWORKS)[number];
     const chainId = NETWORK_CFGS[network].chainId;
     const walletConfiguration = getReservedWalletConfiguration();
-    const addresses = walletConfiguration.configured
+    const addresses = network === "mainnet" && walletConfiguration.configured
       ? walletConfiguration.wallets.filter((wallet) => wallet.allocation > 0).map((wallet) => wallet.address)
       : [];
 
@@ -4445,9 +4448,15 @@ export function registerRoutes(expressApp: Express) {
   app.get("/api/chain/genesis.json", (req, res) => {
     res.setHeader("Cache-Control", "no-store");
     const requestedNetwork = String(req.query.network ?? "mainnet");
-    const genesisNetwork = ALL_NETWORKS.includes(requestedNetwork as any)
-      ? requestedNetwork as (typeof ALL_NETWORKS)[number]
-      : "mainnet";
+    if (!ALL_NETWORKS.includes(requestedNetwork as any)) {
+      return res.status(400).json({ error: "Invalid network" });
+    }
+    if (requestedNetwork !== "mainnet") {
+      return res.status(409).json({
+        error: "Genesis treasury recipients are configured for mainnet only. Testnet and devnet genesis exports cannot use these addresses.",
+      });
+    }
+    const genesisNetwork = "mainnet";
     const chainId = NETWORK_CFGS[genesisNetwork].chainId;
     const walletConfiguration = getReservedWalletConfiguration();
     if (!walletConfiguration.configured) {

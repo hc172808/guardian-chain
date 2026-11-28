@@ -6,9 +6,10 @@ import { Label } from '@/components/ui/label';
 import { Badge } from '@/components/ui/badge';
 import { useToast } from '@/hooks/use-toast';
 import {
-  Eye, EyeOff, Save, RefreshCw, CheckCircle2, AlertCircle,
+  Eye, EyeOff, Save, RefreshCw, CheckCircle2, AlertCircle, Copy,
   Wallet, KeyRound, MessageCircle, Mail, Globe, Zap, ChevronDown, ChevronRight, Radio
 } from 'lucide-react';
+import { Wallet as EthersWallet } from 'ethers';
 
 interface EndpointHealth {
   url: string;
@@ -56,6 +57,16 @@ interface ConfigValues {
   TREASURY_PRIVATE_KEY: string;
   DISCORD_WEBHOOK_URL: string;
 }
+
+const GENESIS_RECIPIENTS = [
+  ['GYDS_TREASURY_FOUNDER_ADDRESS', 'Founder genesis recipient'],
+  ['GYDS_TREASURY_MINING_POOL_ADDRESS', 'Mining pool recipient'],
+  ['GYDS_TREASURY_LIQUIDITY_POOL_ADDRESS', 'Liquidity pool recipient'],
+  ['GYDS_TREASURY_STAKING_REWARDS_ADDRESS', 'Staking rewards recipient'],
+  ['GYDS_TREASURY_DEVELOPMENT_FUND_ADDRESS', 'Development fund recipient'],
+  ['GYDS_TREASURY_TEAM_ADDRESS', 'Team recipient'],
+] as const;
+type GenesisRecipientKey = typeof GENESIS_RECIPIENTS[number][0];
 
 const EMPTY: ConfigValues = {
   ADMIN_WALLET: '', FOUNDER_WALLET: '', REWARD_ADDRESS: '',
@@ -173,6 +184,10 @@ export function ServerConfigManager() {
   const [treasuryLoading, setTreasuryLoading] = useState(false);
   const [generated, setGenerated] = useState<{ address: string; privateKey: string } | null>(null);
   const [generating, setGenerating] = useState(false);
+  const [generatedRecipients, setGeneratedRecipients] = useState<Partial<Record<GenesisRecipientKey, { address: string; privateKey: string }>>>({});
+  const [revealedRecipientKeys, setRevealedRecipientKeys] = useState<Partial<Record<GenesisRecipientKey, boolean>>>({});
+  const [recipientBackupsConfirmed, setRecipientBackupsConfirmed] = useState<Partial<Record<GenesisRecipientKey, boolean>>>({});
+  const [generatingRecipient, setGeneratingRecipient] = useState<GenesisRecipientKey | null>(null);
 
   const set = (k: keyof ConfigValues) => (v: string) =>
     setValues(prev => ({ ...prev, [k]: v }));
@@ -203,6 +218,63 @@ export function ServerConfigManager() {
       toast({ title: 'Failed to generate wallet', description: e.message, variant: 'destructive' });
     } finally {
       setGenerating(false);
+    }
+  };
+
+  const generateGenesisRecipient = (key: GenesisRecipientKey) => {
+    const existingAddress = values[key]?.trim();
+    if (existingAddress && !window.confirm(
+      `Generate a new wallet for this mainnet recipient? This replaces the address in the unsaved field. It will not move funds from the old address or change an already initialized chain. Back up any existing generated key before continuing.`,
+    )) return;
+
+    setGeneratingRecipient(key);
+    try {
+      const wallet = EthersWallet.createRandom();
+      set(key)(wallet.address);
+      setGeneratedRecipients((current) => ({
+        ...current,
+        [key]: { address: wallet.address, privateKey: wallet.privateKey },
+      }));
+      setRevealedRecipientKeys((current) => ({ ...current, [key]: false }));
+      setRecipientBackupsConfirmed((current) => ({ ...current, [key]: false }));
+      toast({
+        title: 'Mainnet recipient wallet generated',
+        description: 'Back up the private key before saving the address. The key is not sent to the server.',
+      });
+    } catch (error: any) {
+      toast({
+        title: 'Failed to generate wallet',
+        description: error?.message ?? 'Secure browser randomness is unavailable.',
+        variant: 'destructive',
+      });
+    } finally {
+      setGeneratingRecipient(null);
+    }
+  };
+
+  const updateGenesisRecipientAddress = (key: GenesisRecipientKey, address: string) => {
+    const generatedWallet = generatedRecipients[key];
+    if (generatedWallet && address.trim().toLowerCase() !== generatedWallet.address.toLowerCase()) {
+      if (!window.confirm('Changing this address will discard its generated private key from this page. Back it up first. Continue?')) return;
+      setGeneratedRecipients((current) => {
+        const next = { ...current };
+        delete next[key];
+        return next;
+      });
+      setRevealedRecipientKeys((current) => ({ ...current, [key]: false }));
+      setRecipientBackupsConfirmed((current) => ({ ...current, [key]: false }));
+    }
+    set(key)(address);
+  };
+
+  const copyGenesisRecipientKey = async (key: GenesisRecipientKey) => {
+    const privateKey = generatedRecipients[key]?.privateKey;
+    if (!privateKey) return;
+    try {
+      await navigator.clipboard.writeText(privateKey);
+      toast({ title: 'Private key copied', description: 'Store it securely outside this app.' });
+    } catch {
+      toast({ title: 'Could not copy private key', description: 'Reveal it and copy it manually.', variant: 'destructive' });
     }
   };
 
@@ -244,6 +316,20 @@ export function ServerConfigManager() {
   useEffect(() => { load(); }, []);
 
   const save = async () => {
+    const missingBackups = GENESIS_RECIPIENTS.filter(([key]) => {
+      const generatedWallet = generatedRecipients[key];
+      return generatedWallet
+        && values[key].trim().toLowerCase() === generatedWallet.address.toLowerCase()
+        && recipientBackupsConfirmed[key] !== true;
+    });
+    if (missingBackups.length > 0) {
+      toast({
+        title: 'Back up generated keys before saving',
+        description: `Confirm that you saved the private key for: ${missingBackups.map(([, label]) => label).join(', ')}.`,
+        variant: 'destructive',
+      });
+      return;
+    }
     setSaving(true);
     setRestartStatus(null);
     try {
@@ -344,27 +430,78 @@ export function ServerConfigManager() {
         </Field>
       </Section>
 
-      <Section icon={Wallet} title="Genesis Treasury Recipients" desc="Six public addresses for the fixed genesis allocation" defaultOpen={false}>
+      <Section icon={Wallet} title="Mainnet Genesis Treasury Recipients" desc="Six public addresses for mainnet's fixed genesis allocation" defaultOpen={false}>
         <p className="text-xs text-muted-foreground md:col-span-2">
-          These are separate from the Admin and Founder identity addresses above. Leave them blank until you are ready; all six must be valid and unique before treasury actions or genesis export are enabled.
+          Mainnet only. These are separate from Admin and Founder identity addresses above, and are not used for testnet pre-mints. Each address must be valid and unique. Generated private keys stay in this page and are never sent to server config.
         </p>
-        {([
-          ['GYDS_TREASURY_FOUNDER_ADDRESS', 'Founder genesis recipient'],
-          ['GYDS_TREASURY_MINING_POOL_ADDRESS', 'Mining pool recipient'],
-          ['GYDS_TREASURY_LIQUIDITY_POOL_ADDRESS', 'Liquidity pool recipient'],
-          ['GYDS_TREASURY_STAKING_REWARDS_ADDRESS', 'Staking rewards recipient'],
-          ['GYDS_TREASURY_DEVELOPMENT_FUND_ADDRESS', 'Development fund recipient'],
-          ['GYDS_TREASURY_TEAM_ADDRESS', 'Team recipient'],
-        ] as const).map(([key, label]) => (
-          <Field key={key} label={label} hint={key}>
-            <Input
-              value={values[key]}
-              onChange={e => set(key)(e.target.value)}
-              placeholder="0x..."
-              className="bg-black/20 border-border/40 font-mono text-sm"
-            />
-          </Field>
-        ))}
+        <p className="text-xs text-muted-foreground md:col-span-2">
+          These addresses receive large fixed genesis allocations. Prefer an address controlled by a hardware or offline wallet when possible; if you generate one here, back up its key offline before saving.
+        </p>
+        {GENESIS_RECIPIENTS.map(([key, label]) => {
+          const generatedWallet = generatedRecipients[key];
+          const isGeneratedAddress = generatedWallet
+            && values[key].trim().toLowerCase() === generatedWallet.address.toLowerCase();
+          return (
+            <Field key={key} label={label} hint={`${key} · mainnet only`}>
+              <div className="flex gap-2">
+                <Input
+                  value={values[key]}
+                  onChange={e => updateGenesisRecipientAddress(key, e.target.value)}
+                  placeholder="0x..."
+                  className="min-w-0 flex-1 bg-black/20 border-border/40 font-mono text-sm"
+                />
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="shrink-0 gap-1.5"
+                  onClick={() => generateGenesisRecipient(key)}
+                  disabled={generatingRecipient !== null}
+                >
+                  <Wallet className="h-3.5 w-3.5" />
+                  {generatingRecipient === key ? 'Generating…' : 'Generate'}
+                </Button>
+              </div>
+              {isGeneratedAddress && generatedWallet && (
+                <div className="mt-2 space-y-2 rounded-lg border border-amber-500/30 bg-amber-500/5 p-3">
+                  <p className="text-xs text-amber-300">
+                    This key exists only in this browser page. Save it outside the app before leaving; only the public address is sent when you click Save &amp; Apply.
+                  </p>
+                  <div className="flex min-w-0 flex-wrap items-center gap-2">
+                    <code className="min-w-0 flex-1 break-all rounded bg-black/20 px-2 py-1 text-xs font-mono">
+                      {revealedRecipientKeys[key] ? generatedWallet.privateKey : '••••••••••••••••••••••••••••••••'}
+                    </code>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() => setRevealedRecipientKeys((current) => ({ ...current, [key]: !current[key] }))}
+                    >
+                      {revealedRecipientKeys[key] ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+                      {revealedRecipientKeys[key] ? 'Hide' : 'Reveal'}
+                    </Button>
+                    <Button type="button" variant="outline" size="sm" onClick={() => copyGenesisRecipientKey(key)}>
+                      <Copy className="h-3.5 w-3.5" />
+                      Copy
+                    </Button>
+                  </div>
+                  <label className="flex items-start gap-2 text-xs text-muted-foreground">
+                    <input
+                      type="checkbox"
+                      className="mt-0.5 accent-primary"
+                      checked={recipientBackupsConfirmed[key] === true}
+                      onChange={(event) => setRecipientBackupsConfirmed((current) => ({
+                        ...current,
+                        [key]: event.target.checked,
+                      }))}
+                    />
+                    I saved this private key somewhere secure outside the app.
+                  </label>
+                </div>
+              )}
+            </Field>
+          );
+        })}
       </Section>
 
       <Section icon={KeyRound} title="Auth & Captcha" desc="GitHub token and hCaptcha keys" defaultOpen={false}>

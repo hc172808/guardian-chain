@@ -1,6 +1,7 @@
 /**
- * Canonical genesis allocation table. Recipient addresses are supplied by the
- * server deployment and are never embedded in the client bundle or source.
+ * Mainnet canonical genesis allocation table. Recipient addresses are supplied
+ * by the server deployment and are never embedded in the client bundle/source;
+ * these addresses must not be used for testnet or devnet genesis allocations.
  */
 export const RESERVED_WALLET_ENV = {
   founder: "GYDS_TREASURY_FOUNDER_ADDRESS",
