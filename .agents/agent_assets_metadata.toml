@@ -25,3 +25,17 @@ mtime_ms = 1795753575002
 storage_uri = "gcs://replit-rams-assets-picard/rams/assets/repl:c49dbc84-af6f-40d2-985a-5c2bc166cf41/cc622e87-1643-4855-adf0-031c741b0c7d/2332d465-c66d-4d93-83e0-2d76e89ad380"
 storage_version_token = "1795753798768666"
 content_type = "text/markdown"
+
+[[outputs]]
+id = "JDOJ8nhZDY50c4iWfq0Zj"
+uri = "file://SERVER_DEPLOYMENT_GUIDE.md"
+type = "text"
+title = "Server Deployment Guide"
+description = "Step-by-step Ubuntu/PM2 deployment, backups, account and file protection, treasury recipients, updates, and recovery."
+logical_id = "e1e9a004-778e-4ccf-ace7-549ba29c659c"
+content_hash = "sha256:e71c32094786a3f863398b1ec2ac7ae0fe7f1a4fac0e8df4a7df1ac23b8b387d"
+size = 19529
+mtime_ms = 1795049333981
+storage_uri = "gcs://replit-rams-assets-picard/rams/assets/repl:90f3d15a-8823-45ee-ac50-fdd8b31dd12a/e1e9a004-778e-4ccf-ace7-549ba29c659c/0d64f043-61dd-4027-a62f-a89bfc1bc1d4"
+storage_version_token = "1795829671148421"
+content_type = "text/markdown"
