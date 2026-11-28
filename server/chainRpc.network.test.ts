@@ -17,7 +17,6 @@ function clearRpcEnvironment() {
   vi.stubEnv("GYDS_TESTNET_RPC_URL", "");
   vi.stubEnv("GYDS_TESTNET_RPC_BACKUP_URLS", "");
   vi.stubEnv("GYDS_DEVNET_RPC_URL", "");
-  vi.stubEnv("GYDS_DEVNET_RPC_BACKUP_URLS", "");
 }
 
 function stubRpcFetch(
@@ -82,18 +81,21 @@ describe("network-scoped configured RPC", () => {
     expect(requests.some((request) => request.method === "eth_blockNumber")).toBe(false);
   });
 
-  it("rejects a known simulated node before returning chain data", async () => {
+  it("rejects the localhost test-node simulator before returning chain data", async () => {
     clearRpcEnvironment();
-    vi.stubEnv("GYDS_RPC_URL", "https://simulator.example");
+    vi.stubEnv("GYDS_LOCAL_RPC_URL", "http://127.0.0.1:8547");
     const requests = stubRpcFetch((_url, method) => {
       if (method === "eth_chainId") return "0x3068a";
       if (method === "web3_clientVersion") return "GYDSchain/mainnet/rpc/v1.0.0";
+      if (method === "eth_syncing") return false;
+      if (method === "net_peerCount") return "0x1";
+      if (method === "eth_blockNumber") return "0x2a";
       return "0x2a";
     });
 
-    await expect(callGydsRpcForNetwork("mainnet", "eth_blockNumber"))
+    await expect(callGydsRpcForNetwork("mainnet", "eth_getBlockByNumber", ["0x2a", false]))
       .rejects.toBeInstanceOf(ConfiguredRpcUnavailableError);
-    expect(requests.some((request) => request.method === "eth_blockNumber")).toBe(false);
+    expect(requests.some((request) => request.method === "eth_getBlockByNumber")).toBe(false);
   });
 
   it("rejects invalid network names instead of selecting a fallback", () => {

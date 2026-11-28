@@ -111,9 +111,9 @@ function isKnownSimulatedClientVersion(value: unknown): boolean {
 
 function getConfiguredChainId(): number {
   const network = process.env.GYDS_NETWORK?.trim().toLowerCase();
-  return network && network in GYDS_CHAIN_IDS
-    ? GYDS_CHAIN_IDS[network as GydsNetwork]
-    : GYDS_CHAIN_IDS.mainnet;
+  if (network === "testnet") return GYDS_CHAIN_IDS.testnet;
+  if (network === "devnet") return GYDS_CHAIN_IDS.devnet;
+  return GYDS_CHAIN_IDS.mainnet;
 }
 
 export async function assertHealthyLocalGydsRpc(
@@ -243,10 +243,7 @@ function getConfiguredRpcEndpointsForNetwork(network: GydsNetwork): string[] {
         process.env.GYDS_TESTNET_RPC_URL,
         ...(process.env.GYDS_TESTNET_RPC_BACKUP_URLS ?? "").split(","),
       ]
-    : [
-        process.env.GYDS_DEVNET_RPC_URL,
-        ...(process.env.GYDS_DEVNET_RPC_BACKUP_URLS ?? "").split(","),
-      ];
+    : [process.env.GYDS_DEVNET_RPC_URL];
 
   return [...new Set(configured.map((url) => url?.trim()).filter((url): url is string => Boolean(url)))];
 }
