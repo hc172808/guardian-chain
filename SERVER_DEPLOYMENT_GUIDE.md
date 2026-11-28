@@ -268,20 +268,29 @@ Treat the installer output as secret: it prints `DATABASE_URL` and
 redacting those values. Never commit `.env`, database credentials, session
 secrets, private keys, Cloudflare tokens, or Git credentials.
 
-On a **fresh database**, the bootstrap `founder` and `admin` accounts use the
-initial password `password`. Existing usernames and password hashes are
-preserved by the seed process; it does not reset existing account passwords.
-Before opening the site to everyone:
+The installer asks for distinct `FOUNDER_PASSWORD` and `ADMIN_PASSWORD` values
+using hidden terminal input. Each must be at least 16 characters, and neither
+may have leading/trailing whitespace or line breaks. They are written only to
+the mode-`600` `.env` file; they are not printed or copied to
+`gyds-config.env`. The installer stops before system changes if either value is
+missing, too short, or the same as the other.
 
-1. Keep the provider firewall restricted to your IP.
-2. Sign in to each fresh bootstrap account and change its password in the
-   account/profile password settings. Use unique, long passwords.
-3. Confirm both new passwords work, then widen the provider firewall to the
-   intended public or Cloudflare-only ingress.
+For non-interactive deployment, provide both values through a protected
+environment/secrets manager. Do not put literal passwords in a command, shell
+history, repository, ticket, or chat. The installer removes these values from
+its child-process environment after writing `.env`.
 
-Do not assume changing `ADMIN_PASSWORD` or `FOUNDER_PASSWORD` after those
-accounts already exist will change their password hashes. Use the account
-settings flow for existing accounts.
+The server creates a password bootstrap account only when that account does not
+already exist and both configured passwords pass validation. If a server is
+started without valid values and a bootstrap account is missing, it skips that
+account rather than creating it with a default password. Existing usernames and
+password hashes are preserved; changing either environment variable does not
+change an existing account's password. Use account settings to change an
+existing password.
+
+Before opening the site publicly, keep the provider firewall restricted to your
+IP, verify the unique passwords work for any newly created accounts, then widen
+the firewall to the intended public or Cloudflare-only ingress.
 
 ## 7. Configure the six treasury recipients
 

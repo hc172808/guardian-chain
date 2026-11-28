@@ -72,6 +72,8 @@ SMTP_FROM="${SMTP_FROM:-}"
 WA_TOKEN="${WA_TOKEN:-}"
 WA_PHONE_ID="${WA_PHONE_ID:-}"
 GYDS_BOOTSTRAP_NODES="${GYDS_BOOTSTRAP_NODES:-}"
+FOUNDER_PASSWORD="${FOUNDER_PASSWORD:-}"
+ADMIN_PASSWORD="${ADMIN_PASSWORD:-}"
 
 # Helper: prompt with current value shown; Enter = keep/skip
 prompt_opt() {
@@ -96,10 +98,87 @@ prompt_opt() {
   fi
 }
 
+bootstrap_password_is_valid() {
+  local value="${1:-}"
+  [[ ${#value} -ge 16 ]] &&
+    [[ "$value" != [[:space:]]* ]] &&
+    [[ "$value" != *[[:space:]] ]] &&
+    [[ "$value" != *$'\n'* ]] &&
+    [[ "$value" != *$'\r'* ]]
+}
+
+validate_bootstrap_passwords() {
+  if ! bootstrap_password_is_valid "$FOUNDER_PASSWORD" ||
+     ! bootstrap_password_is_valid "$ADMIN_PASSWORD"; then
+    err "Founder and admin bootstrap passwords are required and must each be at least 16 characters, without leading/trailing whitespace or line breaks."
+    return 1
+  fi
+  if [[ "$FOUNDER_PASSWORD" == "$ADMIN_PASSWORD" ]]; then
+    err "Founder and admin bootstrap passwords must be different."
+    return 1
+  fi
+}
+
+prompt_bootstrap_password() {
+  local varname="$1" label="$2" current candidate="" confirmation=""
+  current="${!varname:-}"
+
+  if bootstrap_password_is_valid "$current"; then
+    read -rsp "  ${label} [configured; Enter keeps it]: " candidate || return 1
+    echo
+    [[ -z "$candidate" ]] && return 0
+  elif [[ -n "$current" ]]; then
+    warn "The configured ${label,,} does not meet the password requirements; enter a replacement."
+  fi
+
+  while true; do
+    if [[ -z "$candidate" ]]; then
+      read -rsp "  ${label} (minimum 16 characters): " candidate || return 1
+      echo
+    fi
+    if ! bootstrap_password_is_valid "$candidate"; then
+      err "Use at least 16 characters with no leading/trailing whitespace or line breaks."
+      candidate=""
+      continue
+    fi
+
+    read -rsp "  Confirm ${label}: " confirmation || return 1
+    echo
+    if [[ "$candidate" != "$confirmation" ]]; then
+      err "The entries did not match. Try again."
+      candidate=""
+      confirmation=""
+      continue
+    fi
+
+    printf -v "$varname" '%s' "$candidate"
+    return 0
+  done
+}
+
 # Only prompt interactively (skip if NONINTERACTIVE=1 or piped)
 if [[ "${NONINTERACTIVE:-0}" != "1" ]] && [[ -t 0 ]]; then
   echo ""
-  echo -e "${BOLD}${CYAN}━━━ Optional Configuration  (press Enter to skip any) ━━━${NC}"
+  echo -e "${BOLD}${CYAN}━━━ Optional Configuration ━━━${NC}"
+
+  echo ""
+  echo -e "${YELLOW}  ▸ Bootstrap account protection (required)${NC}"
+  prompt_bootstrap_password FOUNDER_PASSWORD "Founder bootstrap password" || {
+    err "Could not read the founder bootstrap password."
+    exit 1
+  }
+  prompt_bootstrap_password ADMIN_PASSWORD "Admin bootstrap password" || {
+    err "Could not read the admin bootstrap password."
+    exit 1
+  }
+  if [[ "$FOUNDER_PASSWORD" == "$ADMIN_PASSWORD" ]]; then
+    err "Founder and admin bootstrap passwords must be different; enter a new admin password."
+    ADMIN_PASSWORD=""
+    prompt_bootstrap_password ADMIN_PASSWORD "Admin bootstrap password" || {
+      err "Could not read a distinct admin bootstrap password."
+      exit 1
+    }
+  fi
 
   echo ""
   echo -e "${YELLOW}  ▸ Wallets${NC}"
@@ -148,6 +227,14 @@ if [[ "${NONINTERACTIVE:-0}" != "1" ]] && [[ -t 0 ]]; then
 
   echo ""
 fi
+
+if ! validate_bootstrap_passwords; then
+  err "Configure distinct FOUNDER_PASSWORD and ADMIN_PASSWORD values through the hidden prompts or a protected non-interactive environment before installing."
+  exit 1
+fi
+# Do not pass privileged credentials to package installers, build tools, or PM2.
+# The application reads them from the mode-600 .env file at startup.
+export -n FOUNDER_PASSWORD ADMIN_PASSWORD
 
 echo -e "${BOLD}${CYAN}"
 echo "╔══════════════════════════════════════════════════════════════════╗"
@@ -433,6 +520,8 @@ env_file_set "$ENV_FILE" GYDS_TESTNET_RPC_URL "${GYDS_TESTNET_RPC_URL:-http://12
 env_file_set "$ENV_FILE" GYDS_TESTNET_LOCAL_RPC_URL "${GYDS_TESTNET_LOCAL_RPC_URL:-http://127.0.0.1:8600}"
 
 [[ -n "$ADMIN_WALLET" ]] && env_file_set "$ENV_FILE" ADMIN_WALLET "$ADMIN_WALLET"
+env_file_set "$ENV_FILE" FOUNDER_PASSWORD "$FOUNDER_PASSWORD"
+env_file_set "$ENV_FILE" ADMIN_PASSWORD "$ADMIN_PASSWORD"
 if [[ -n "$FOUNDER_WALLET" ]]; then
   FOUNDER_WALLET_ADDRESS="$FOUNDER_WALLET"
   env_file_set "$ENV_FILE" FOUNDER_WALLET "$FOUNDER_WALLET"
@@ -461,6 +550,7 @@ fi
 
 chmod 600 "$ENV_FILE"
 id -u "$NODE_USER" &>/dev/null && chown "$NODE_USER:$NODE_USER" "$ENV_FILE" || true
+unset FOUNDER_PASSWORD ADMIN_PASSWORD
 
 # ── Write shared gyds-config.env (sourced by node/install scripts) ────────────
 # This file is safe to source from any sibling deploy script.

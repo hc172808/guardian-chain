@@ -311,6 +311,13 @@ check_contains "$REPO_ROOT/public/scripts/redeploy.sh" "check-migration-identity
 check_contains "$REPO_ROOT/public/scripts/setup-server.sh" "account-safe updater" "server setup installs the safe update command"
 check_contains "$REPO_ROOT/server/seed.ts" "ON CONFLICT (username) DO NOTHING" "bootstrap seeding preserves existing credentials"
 check_no_pattern "$REPO_ROOT/server/seed.ts" "DO UPDATE SET password_hash" "bootstrap password reset"
+check_contains "$REPO_ROOT/server/seed.ts" "getBootstrapPasswordError" "bootstrap account seeding validates credentials"
+check_no_pattern "$REPO_ROOT/server/seed.ts" '?? "password"' "predictable bootstrap password fallback"
+check_contains "$REPO_ROOT/public/scripts/deploy-dashboard.sh" "read -rsp" "bootstrap password entry is hidden"
+check_contains "$REPO_ROOT/public/scripts/deploy-dashboard.sh" "validate_bootstrap_passwords" "installer validates bootstrap passwords before setup"
+check_contains "$REPO_ROOT/public/scripts/deploy-dashboard.sh" 'env_file_set "$ENV_FILE" FOUNDER_PASSWORD' "founder bootstrap password is saved to the restricted environment file"
+check_contains "$REPO_ROOT/public/scripts/deploy-dashboard.sh" 'chmod 600 "$ENV_FILE"' "application environment file stays restricted"
+check_contains "$REPO_ROOT/public/scripts/deploy-dashboard.sh" 'chmod 600 "$APP_DIR/gyds-config.env"' "shared environment file stays restricted"
 for migration in "$REPO_ROOT"/migrations/*.sql; do
   if python3 "$REPO_ROOT/public/scripts/check-migration-identity-safety.py" "$migration" >/dev/null 2>&1; then
     pass "Migration preserves usernames and passwords: $(basename "$migration")"

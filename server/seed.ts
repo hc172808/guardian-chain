@@ -1,6 +1,7 @@
 import { pool } from "./db";
 import bcrypt from "bcryptjs";
 import { getReservedWalletConfiguration, TOTAL_GENESIS_SUPPLY } from "./reservedWallets";
+import { getBootstrapPasswordError } from "./bootstrapPasswords";
 
 
 // ─── Founder wallet ────────────────────────────────────────────────────────────
@@ -29,8 +30,8 @@ async function grantRoles(userId: string, roles: string[]) {
 
 export async function seedFounder() {
   try {
-    const founderPassword = process.env.FOUNDER_PASSWORD ?? "password";
-    const adminPassword   = process.env.ADMIN_PASSWORD   ?? "password";
+    const founderPassword = process.env.FOUNDER_PASSWORD;
+    const adminPassword = process.env.ADMIN_PASSWORD;
 
     // ── Step 1: Grant roles to whoever owns the founder wallet ───────────────
     const walletRow = await pool.query(
@@ -44,54 +45,95 @@ export async function seedFounder() {
       console.log("[seed] No wallet account for founder — connect wallet to claim admin.");
     }
 
-    // ── Step 2: Ensure the founder password account exists ───────────────────
-    // Existing accounts keep their username and password hash across restarts.
-    // NOTE: do NOT set wallet_address here — the real wallet account already
-    // owns that address and the unique constraint would reject the insert.
-    const founderId   = "founder_bootstrap_001";
-    const founderHash = await bcrypt.hash(founderPassword, 12);
-
-    const founderUser = await pool.query(
-      `INSERT INTO users (id, email, username, password_hash, first_name, last_name, updated_at)
-       VALUES ($1, $2, $3, $4, 'Founder', 'GYDSchain', NOW())
-        ON CONFLICT (username) DO NOTHING
-        RETURNING id`,
-      [founderId, "founder@gydschain.local", "founder", founderHash]
+    const accountResult = await pool.query(
+      `SELECT id, username FROM users WHERE username = ANY($1::text[])`,
+      [["founder", "admin"]]
     );
-    const founderAccountId = founderUser.rows[0]?.id
-      ?? (await pool.query(`SELECT id FROM users WHERE username=$1 LIMIT 1`, ["founder"])).rows[0]?.id;
-    if (!founderAccountId) throw new Error("Founder account could not be created or found");
-    await pool.query(
-      `INSERT INTO profiles (id, user_id, email, username, display_name, role)
-       VALUES (gen_random_uuid(), $1, $2, $3, 'Founder', 'founder')
-       ON CONFLICT (user_id) DO UPDATE SET display_name='Founder', role='founder'`,
-      [founderAccountId, "founder@gydschain.local", "founder"]
+    const accountIds = new Map<string, string>(
+      (accountResult.rows as Array<{ id: string; username: string }>).map((row) => [row.username, row.id])
     );
-    await grantRoles(founderAccountId, ["user", "admin", "founder"]);
 
-    // ── Step 3: Ensure the admin password account exists ─────────────────────
-    const adminId   = "admin_bootstrap_001";
-    const adminHash = await bcrypt.hash(adminPassword, 12);
+    const bootstrapAccounts = [
+      {
+        username: "founder",
+        id: "founder_bootstrap_001",
+        email: "founder@gydschain.local",
+        firstName: "Founder",
+        lastName: "GYDSchain",
+        displayName: "Founder",
+        password: founderPassword,
+        roles: ["user", "admin", "founder"],
+      },
+      {
+        username: "admin",
+        id: "admin_bootstrap_001",
+        email: "admin@gydschain.local",
+        firstName: "Admin",
+        lastName: "User",
+        displayName: "Admin",
+        password: adminPassword,
+        roles: ["user", "admin"],
+      },
+    ];
 
-    const adminUser = await pool.query(
-      `INSERT INTO users (id, email, username, password_hash, first_name, last_name, updated_at)
-       VALUES ($1, $2, $3, $4, 'Admin', 'User', NOW())
-        ON CONFLICT (username) DO NOTHING
-        RETURNING id`,
-      [adminId, "admin@gydschain.local", "admin", adminHash]
-    );
-    const adminAccountId = adminUser.rows[0]?.id
-      ?? (await pool.query(`SELECT id FROM users WHERE username=$1 LIMIT 1`, ["admin"])).rows[0]?.id;
-    if (!adminAccountId) throw new Error("Admin account could not be created or found");
-    await pool.query(
-      `INSERT INTO profiles (id, user_id, email, username, display_name, role)
-       VALUES (gen_random_uuid(), $1, $2, $3, 'Admin', 'admin')
-       ON CONFLICT (user_id) DO UPDATE SET display_name='Admin', role='admin'`,
-      [adminAccountId, "admin@gydschain.local", "admin"]
-    );
-    await grantRoles(adminAccountId, ["user", "admin"]);
+    const missingAccounts = bootstrapAccounts.filter((account) => !accountIds.has(account.username));
+    const passwordError = missingAccounts.length
+      ? getBootstrapPasswordError(founderPassword, adminPassword)
+      : null;
 
-    console.log("[seed] Bootstrap accounts ready; existing usernames and passwords were preserved.");
+    if (passwordError) {
+      console.warn(
+        `[seed] Missing password bootstrap accounts were not created: ${passwordError} ` +
+        "Existing usernames and password hashes were left unchanged."
+      );
+    }
+
+    for (const account of bootstrapAccounts) {
+      let accountId = accountIds.get(account.username);
+
+      if (!accountId) {
+        if (passwordError || !account.password) continue;
+
+        const passwordHash = await bcrypt.hash(account.password, 12);
+        const inserted = await pool.query(
+          `INSERT INTO users (id, email, username, password_hash, first_name, last_name, updated_at)
+           VALUES ($1, $2, $3, $4, $5, $6, NOW())
+            ON CONFLICT (username) DO NOTHING
+            RETURNING id`,
+          [account.id, account.email, account.username, passwordHash, account.firstName, account.lastName]
+        );
+        accountId = inserted.rows[0]?.id;
+
+        // A concurrent startup may have created the account first. Re-read it
+        // rather than updating its password or identity fields.
+        if (!accountId) {
+          const existing = await pool.query(
+            `SELECT id FROM users WHERE username=$1 LIMIT 1`,
+            [account.username]
+          );
+          accountId = existing.rows[0]?.id;
+        }
+        if (!accountId) throw new Error(`Bootstrap ${account.username} account could not be created or found`);
+        accountIds.set(account.username, accountId);
+      }
+
+      await pool.query(
+        `INSERT INTO profiles (id, user_id, email, username, display_name, role)
+         VALUES (gen_random_uuid(), $1, $2, $3, $4, $5)
+         ON CONFLICT (user_id) DO UPDATE SET display_name=$4, role=$5`,
+        [accountId, account.email, account.username, account.displayName, account.username]
+      );
+      await grantRoles(accountId, account.roles);
+    }
+
+    if (missingAccounts.length && passwordError) {
+      console.warn(
+        "[seed] Configure two distinct, strong FOUNDER_PASSWORD and ADMIN_PASSWORD values " +
+        "before opening password bootstrap accounts to public access."
+      );
+    } else {
+      console.log("[seed] Bootstrap accounts ready; existing usernames and passwords were preserved.");
+    }
   } catch (err: any) {
     console.error("[seed] Founder seed error:", err.message);
   }
