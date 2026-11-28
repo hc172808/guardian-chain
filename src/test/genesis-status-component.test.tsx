@@ -32,7 +32,7 @@ describe("GenesisStatus", () => {
         return { configValue: { address: "0x0000000000000000000000000000000000000001" } } as any;
       }
       statusCalls += 1;
-      if (statusCalls === 1) return { configured: false, network: "mainnet" } as any;
+      if (statusCalls === 1) return { configured: false, network: "mainnet", reason: "no-online-node" } as any;
       return {
         configured: true,
         network: "mainnet",
@@ -50,6 +50,7 @@ describe("GenesisStatus", () => {
     });
     expect(screen.getByText("Pending")).toBeInTheDocument();
     expect(screen.getByText("Waiting for a live genesis block")).toBeInTheDocument();
+    expect(screen.getByText(/Saved enodes are for P2P peering/)).toBeInTheDocument();
 
     await act(async () => {
       await vi.advanceTimersByTimeAsync(30_000);

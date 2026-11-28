@@ -216,7 +216,8 @@ export function GenesisManager() {
           <p className="text-xs text-yellow-300">
             Changes here update the dashboard config only. To apply to a running genesis node, update its
             <code className="bg-black/30 px-1 rounded mx-1">/opt/gyds-genesis/config/genesis.json</code>
-            and restart: <code className="bg-black/30 px-1 rounded">sudo systemctl restart gyds-genesis</code>
+            and restart: <code className="bg-black/30 px-1 rounded">sudo systemctl restart gyds-genesis</code>.
+            The enode is only for P2P peering; the Genesis Time card also needs a reachable JSON-RPC node with block zero.
           </p>
         </div>
       </GlassCard>

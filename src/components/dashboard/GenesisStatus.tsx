@@ -24,6 +24,22 @@ interface GenesisState {
   genesisTimestamp: number | null;
   initialSupplyWei: string | null;
   symbol: string;
+  genesisReason: string | null;
+}
+
+function getGenesisPendingHint(reason: string | null): string {
+  switch (reason) {
+    case 'no-online-node':
+      return "Saved enodes are for P2P peering. Add an approved online node's JSON-RPC URL to verify block zero.";
+    case 'genesis-not-confirmed':
+      return 'No configured RPC returned a valid block zero for this network. Check its chain ID and genesis initialization.';
+    case 'node-info-unavailable':
+      return 'Node information could not be retrieved. Check the dashboard API and RPC availability.';
+    case 'request-failed':
+      return 'The dashboard could not reach the genesis status API.';
+    default:
+      return 'A live JSON-RPC node must return block zero before the genesis time can be shown.';
+  }
 }
 
 function formatWeiAsGyds(weiValue: string): string | null {
@@ -51,6 +67,7 @@ export const GenesisStatus = () => {
     genesisTimestamp: null,
     initialSupplyWei: null,
     symbol: TOKENOMICS.symbol,
+    genesisReason: null,
   });
   const [loading, setLoading] = useState(true);
 
@@ -64,7 +81,7 @@ export const GenesisStatus = () => {
       try {
         const [walletConfig, genesisInfo] = await Promise.all([
           api.get('/api/config/founder_wallet').catch(() => null),
-          api.get(`/api/chain/genesis-status?network=${encodeURIComponent(network)}`).catch(() => null),
+          api.get(`/api/chain/genesis-status?network=${encodeURIComponent(network)}`).catch(() => ({ error: 'request-failed' })),
         ]);
         if (!active) return;
 
@@ -87,6 +104,13 @@ export const GenesisStatus = () => {
           symbol: genesisCreated && typeof genesisInfo.symbol === 'string'
             ? genesisInfo.symbol
             : TOKENOMICS.symbol,
+          genesisReason: genesisCreated
+            ? null
+            : typeof genesisInfo?.reason === 'string'
+              ? genesisInfo.reason
+              : genesisInfo?.error
+                ? String(genesisInfo.error) === 'request-failed' ? 'request-failed' : 'node-info-unavailable'
+                : null,
         });
       } catch (error) {
         if (!active) return;
@@ -97,6 +121,7 @@ export const GenesisStatus = () => {
           genesisHash: null,
           genesisTimestamp: null,
           initialSupplyWei: null,
+          genesisReason: 'node-info-unavailable',
         }));
       } finally {
         if (active) {
@@ -235,6 +260,11 @@ export const GenesisStatus = () => {
               : state.genesisCreated ? 'Timestamp unavailable' : 'Waiting for a live genesis block'
             }
           </p>
+          {!state.genesisCreated && (
+            <p className="text-xs text-muted-foreground mt-1">
+              {getGenesisPendingHint(state.genesisReason)}
+            </p>
+          )}
         </div>
       </div>
 
