@@ -1392,31 +1392,6 @@ export const storage = {
         minted_at TIMESTAMPTZ DEFAULT NOW()
       );
     `);
-    const count = await pgPool.query(`SELECT COUNT(*) FROM nft_collections`);
-    if (parseInt(count.rows[0].count) === 0) {
-      await pgPool.query(`
-        INSERT INTO nft_collections (name,symbol,description,floor_price,volume_24h,change_24h,total_items,image_emoji) VALUES
-        ('GYDSchain Genesis','GCG','The founding NFT collection of the GYDSchain network.',250000,4500000,12.5,1000,'🌐'),
-        ('Validator Badges','VBG','Exclusive badges awarded to network validators.',100000,1200000,-3.2,500,'🛡️'),
-        ('Node Operators','NOC','Commemorative NFTs for node operators.',500000,800000,5.8,250,'⚡'),
-        ('DeFi Degens','DFD','For the most active DeFi users on GYDSchain.',50000,2100000,22.1,2000,'🔥')
-        ON CONFLICT DO NOTHING
-      `);
-      const cols = await pgPool.query(`SELECT id, image_emoji FROM nft_collections ORDER BY created_at`);
-      for (const col of cols.rows) {
-        await pgPool.query(`
-          INSERT INTO nft_tokens (collection_id,name,token_id,owner_address,price,last_sale,rarity,image_emoji) VALUES
-          ($1,$2||' #001',1,'0x1234000000000000000000000000000000005678',$3,$4,'Legendary',$5),
-          ($1,$2||' #042',42,'0xabcd000000000000000000000000000000ef1234',$6,$7,'Epic',$5),
-          ($1,$2||' #099',99,'0x9876000000000000000000000000000000004321',$8,$9,'Common',$5)
-        `, [
-          col.id, col.image_emoji === '🌐' ? 'Genesis' : col.image_emoji === '🛡️' ? 'Validator' : col.image_emoji === '⚡' ? 'Node Op' : 'DeFi Degen',
-          260000, 245000, col.image_emoji,
-          255000, 240000,
-          250000, 230000,
-        ]);
-      }
-    }
   },
 
   async getNftCollections() {
@@ -1614,23 +1589,6 @@ export const storage = {
       );
       CREATE INDEX IF NOT EXISTS price_history_coin_ts ON price_history(coin, timestamp DESC);
     `);
-    const count = await pgPool.query(`SELECT COUNT(*) FROM price_history WHERE coin='GYDS'`);
-    if (parseInt(count.rows[0].count) < 30) {
-      let last = 0.0000001;
-      const rows: string[] = [];
-      for (let i = 90; i >= 0; i--) {
-        const noise = () => (Math.random() - 0.48) * last * 0.04;
-        const open = last;
-        const close = Math.max(1e-10, open + noise());
-        const high = Math.max(open, close) * (1 + Math.random() * 0.01);
-        const low = Math.min(open, close) * (1 - Math.random() * 0.01);
-        const vol = Math.floor(Math.random() * 5_000_000 + 1_000_000);
-        const ts = new Date(Date.now() - i * 86400000).toISOString();
-        rows.push(`('GYDS',${open},${close},${high},${low},${vol},'${ts}')`);
-        last = close;
-      }
-      await pgPool.query(`INSERT INTO price_history (coin,open,close,high,low,volume,timestamp) VALUES ${rows.join(',')} ON CONFLICT DO NOTHING`);
-    }
   },
 
   async getPriceHistory(coin: string, days: number) {
@@ -1718,26 +1676,22 @@ export const storage = {
         UNIQUE(user_id, asset_id)
       );
     `);
-    const count = await pgPool.query('SELECT COUNT(*) FROM rwa_assets');
-    if (parseInt(count.rows[0].count) === 0) {
-      await pgPool.query(`
-        INSERT INTO rwa_assets (name, type, description, total_value, token_price, tokens_available, total_tokens, apy, currency, jurisdiction, audited, maturity) VALUES
-        ('Dubai Marina Tower — Floor 12', 'real-estate', 'Commercial office space in Dubai Marina. Quarterly yield distribution.', 2500000, 100, 8000, 25000, 8.5, 'USDT', 'UAE', true, '2027-06'),
-        ('GYDSchain Treasury Bond — Series A', 'bond', 'Fixed-income bond backed by GYDSchain treasury reserves. Semi-annual coupon payments.', 1000000, 50, 12000, 20000, 6.2, 'USDT', 'Cayman Islands', true, '2026-12'),
-        ('Gold Bullion Vault — 500 oz', 'commodity', 'Physical gold in a Swiss vault. Each token represents 0.01 oz.', 950000, 19, 5000, 50000, 0, 'USD', 'Switzerland', true, NULL),
-        ('Supply Chain Invoice — TechCorp MENA', 'invoice', 'Short-term trade invoice financing, 90-day term, high yield.', 200000, 20, 2000, 10000, 14.5, 'USDT', 'UAE', false, '2026-09')
-        ON CONFLICT DO NOTHING;
-      `);
-    }
   },
 
   async getRwaAssets() {
-    const res = await pgPool.query(`SELECT * FROM rwa_assets WHERE active=true ORDER BY total_value DESC`);
+    const res = await pgPool.query(`
+      SELECT * FROM rwa_assets
+      WHERE active=true AND doc_cid IS NOT NULL AND BTRIM(doc_cid) <> ''
+      ORDER BY total_value DESC
+    `);
     return res.rows;
   },
 
   async investRwa(userId: string, assetId: string, amount: number) {
-    const asset = await pgPool.query('SELECT * FROM rwa_assets WHERE id=$1', [assetId]);
+    const asset = await pgPool.query(
+      `SELECT * FROM rwa_assets WHERE id=$1 AND active=true AND doc_cid IS NOT NULL AND BTRIM(doc_cid) <> ''`,
+      [assetId],
+    );
     if (!asset.rows[0]) throw new Error('Asset not found');
     const tokens = Math.floor(amount / asset.rows[0].token_price);
     if (tokens < 1) throw new Error('Amount too small for at least 1 token');
@@ -1786,15 +1740,16 @@ export const storage = {
     `);
   },
 
-  async getNetworkHistory(hours = 24, network = "mainnet") {
+  async getNetworkHistory(hours = 24, network = "mainnet", capturedSince?: Date) {
     const safeHours = Math.max(1, Math.min(720, Math.floor(Number(hours) || 24)));
     const res = await pgPool.query(`
       SELECT * FROM network_snapshots
       WHERE network = $1
         AND block_height IS NOT NULL
         AND captured_at >= NOW() - ($2 * INTERVAL '1 hour')
+        AND ($3::timestamptz IS NULL OR captured_at >= $3)
       ORDER BY captured_at ASC
-    `, [network, safeHours]);
+    `, [network, safeHours, capturedSince ?? null]);
     return res.rows;
   },
 
@@ -1997,21 +1952,6 @@ export const storage = {
       )
     `);
     await pgPool.query(`CREATE INDEX IF NOT EXISTS idx_trade_hist_pair ON trade_history(pair, executed_at DESC)`);
-    const count = await pgPool.query(`SELECT COUNT(*) FROM trade_history`);
-    if (+count.rows[0].count === 0) {
-      const mid = 0.0000001;
-      for (let i = 0; i < 50; i++) {
-        const side = Math.random() > 0.5 ? 'buy' : 'sell';
-        const offset = (Math.random() - 0.5) * mid * 0.05;
-        const price = Math.max(mid + offset, 0.000000001);
-        const amount = Math.floor(Math.random() * 5_000_000 + 100_000);
-        const ts = new Date(Date.now() - i * 60_000 * (Math.random() * 5 + 1));
-        await pgPool.query(
-          `INSERT INTO trade_history (pair, price, amount, side, executed_at) VALUES ($1,$2,$3,$4,$5)`,
-          ['GYDS/USDT', price, amount, side, ts.toISOString()]
-        );
-      }
-    }
   },
 
   async getTradeHistory(pair = 'GYDS/USDT', limit = 40) {

@@ -20,13 +20,40 @@ export interface OracleFeedHealth {
   error: string | null;
 }
 
+export interface MarketHistoryCandle {
+  timestamp: string;
+  open: number;
+  high: number;
+  low: number;
+  close: number;
+}
+
+export interface MarketHistoryResponse {
+  asset: string;
+  status: "live" | "stale" | "unavailable";
+  source: string | null;
+  sourceUpdatedAt: string | null;
+  fetchedAt: string;
+  candles: MarketHistoryCandle[];
+  reason: string | null;
+}
+
 const CRYPTO_MAX_AGE_MS = 5 * 60_000;
 const FUTURE_CLOCK_TOLERANCE_MS = 60_000;
 const REFRESH_COOLDOWN_MS = 45_000;
+const HISTORY_MAX_AGE_MS = 48 * 60 * 60_000;
 
 const LIVE_FEED_SOURCES: Record<string, { provider: string; maxAgeMs: number }> = {
   "BTC/USD": { provider: "CoinGecko", maxAgeMs: CRYPTO_MAX_AGE_MS },
   "ETH/USD": { provider: "CoinGecko", maxAgeMs: CRYPTO_MAX_AGE_MS },
+};
+
+const HISTORICAL_COIN_IDS: Record<string, string> = {
+  BTC: "bitcoin",
+  ETH: "ethereum",
+  BNB: "binancecoin",
+  MATIC: "matic-network",
+  SOL: "solana",
 };
 
 const COINGECKO_URL =
@@ -102,6 +129,76 @@ export async function fetchOraclePriceUpdates(
   errors["GYD/USD"] = GYD_SOURCE_UNAVAILABLE;
   errors["GYDS/USD"] = GYDS_SOURCE_UNAVAILABLE;
   return { updates, errors };
+}
+
+export async function fetchMarketPriceHistory(
+  assetInput: unknown,
+  requestedDays: unknown,
+  fetcher: typeof fetch = fetch,
+  now = Date.now(),
+): Promise<MarketHistoryResponse> {
+  const asset = String(assetInput ?? "").trim().toUpperCase();
+  const fetchedAt = new Date(now).toISOString();
+  const daysValue = Number(requestedDays);
+  const days = daysValue === 7 || daysValue === 90 ? daysValue : 30;
+  const unavailable = (reason: string): MarketHistoryResponse => ({
+    asset,
+    status: "unavailable",
+    source: null,
+    sourceUpdatedAt: null,
+    fetchedAt,
+    candles: [],
+    reason,
+  });
+  const coinId = HISTORICAL_COIN_IDS[asset];
+
+  if (!coinId) {
+    const reason = asset === "GYDS"
+      ? GYDS_SOURCE_UNAVAILABLE
+      : asset === "GYD"
+        ? GYD_SOURCE_UNAVAILABLE
+        : `No verified market-history source is configured for ${asset || "this asset"}.`;
+    return unavailable(reason);
+  }
+
+  try {
+    const url = `https://api.coingecko.com/api/v3/coins/${coinId}/ohlc?vs_currency=usd&days=${days}`;
+    const { data } = await readJson(fetcher, url);
+    if (!Array.isArray(data)) return unavailable("The market-history provider returned an invalid response.");
+
+    const candles = data.flatMap((row: unknown) => {
+      if (!Array.isArray(row) || row.length < 5) return [];
+      const [timestampValue, openValue, highValue, lowValue, closeValue] = row;
+      const timestamp = Number(timestampValue);
+      const values = [openValue, highValue, lowValue, closeValue].map(Number);
+      if (
+        !Number.isSafeInteger(timestamp) ||
+        timestamp <= 0 ||
+        timestamp > now + FUTURE_CLOCK_TOLERANCE_MS ||
+        values.some((value) => !Number.isFinite(value) || value <= 0)
+      ) return [];
+
+      const [open, high, low, close] = values;
+      if (high < Math.max(open, close) || low > Math.min(open, close) || low > high) return [];
+      return [{ timestamp: new Date(timestamp).toISOString(), open, high, low, close }];
+    }).sort((a, b) => a.timestamp.localeCompare(b.timestamp));
+
+    if (candles.length === 0) return unavailable("The market-history provider returned no valid price candles.");
+    const sourceUpdatedAt = candles[candles.length - 1].timestamp;
+    const ageMs = now - new Date(sourceUpdatedAt).getTime();
+    const stale = ageMs > HISTORY_MAX_AGE_MS;
+    return {
+      asset,
+      status: stale ? "stale" : "live",
+      source: "CoinGecko",
+      sourceUpdatedAt,
+      fetchedAt,
+      candles,
+      reason: stale ? "The latest market-history candle is older than 48 hours." : null,
+    };
+  } catch (error) {
+    return unavailable(`Market-history provider unavailable: ${errorMessage(error)}`);
+  }
 }
 
 export function getOracleFeedHealth(

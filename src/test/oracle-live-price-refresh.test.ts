@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import {
+  fetchMarketPriceHistory,
   fetchOraclePriceUpdates,
   getOracleFeedHealth,
 } from "../../server/oraclePriceFeeds";
@@ -100,5 +101,61 @@ describe("automatic oracle price refresh", () => {
     expect(stale.status).toBe("stale");
     expect(manual.status).toBe("unavailable");
     expect(manual.source).toBeNull();
+  });
+});
+
+describe("verified market price history", () => {
+  it("returns timestamped CoinGecko candles for allowlisted assets", async () => {
+    const history = vi.fn(async () => jsonResponse([
+      [now - 2 * 60 * 60_000, 100, 110, 95, 105],
+      [now - 60 * 60_000, 105, 115, 100, 112],
+    ])) as unknown as typeof fetch;
+
+    const result = await fetchMarketPriceHistory("ETH", 7, history, now);
+
+    expect(result.status).toBe("live");
+    expect(result.source).toBe("CoinGecko");
+    expect(result.sourceUpdatedAt).toBe(new Date(now - 60 * 60_000).toISOString());
+    expect(result.candles).toHaveLength(2);
+    expect(result.candles[0]).toMatchObject({ open: 100, high: 110, low: 95, close: 105 });
+    expect(String(history.mock.calls[0]?.[0])).toContain("/ethereum/ohlc");
+  });
+
+  it("does not request history for unsupported project-token quotes", async () => {
+    const provider = vi.fn() as unknown as typeof fetch;
+
+    const gyds = await fetchMarketPriceHistory("GYDS", 30, provider, now);
+    const gyd = await fetchMarketPriceHistory("GYD", 30, provider, now);
+
+    expect(gyds.status).toBe("unavailable");
+    expect(gyds.candles).toEqual([]);
+    expect(gyds.reason).toMatch(/No verified public market listing/);
+    expect(gyd.status).toBe("unavailable");
+    expect(gyd.reason).toMatch(/Fiat exchange rates are not treated as token prices/);
+    expect(provider).not.toHaveBeenCalled();
+  });
+
+  it("rejects malformed candles and marks old provider data stale", async () => {
+    const provider = vi.fn(async () => jsonResponse([
+      [now - 60 * 60_000, 100, 90, 95, 105],
+      [now - 60 * 60_000, 0, 110, 95, 105],
+      [now - 72 * 60 * 60_000, 100, 110, 95, 105],
+    ])) as unknown as typeof fetch;
+
+    const result = await fetchMarketPriceHistory("BTC", 90, provider, now);
+
+    expect(result.status).toBe("stale");
+    expect(result.candles).toHaveLength(1);
+    expect(result.reason).toMatch(/older than 48 hours/);
+  });
+
+  it("returns unavailable instead of inventing candles when the provider fails", async () => {
+    const provider = vi.fn(async () => jsonResponse({ error: "unavailable" }, 503)) as unknown as typeof fetch;
+
+    const result = await fetchMarketPriceHistory("BNB", 30, provider, now);
+
+    expect(result.status).toBe("unavailable");
+    expect(result.candles).toEqual([]);
+    expect(result.reason).toMatch(/HTTP 503/);
   });
 });

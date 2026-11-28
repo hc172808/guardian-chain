@@ -41,6 +41,8 @@ import {
   getChainBalance,
   testEndpoints,
   getConfiguredGydsRpcEndpoints,
+  callGydsRpcAtEndpoint,
+  callGydsRpcForNetwork,
   normalizeGydsNetwork,
   ConfiguredRpcUnavailableError,
   RpcMethodError,
@@ -63,7 +65,11 @@ import {
   normalizeOracleDecimals,
   normalizeOracleFeedId,
 } from "./oracleFeedValidation";
-import { getOracleFeedHealth, refreshOracleFeeds } from "./oraclePriceFeeds";
+import {
+  fetchMarketPriceHistory,
+  getOracleFeedHealth,
+  refreshOracleFeeds,
+} from "./oraclePriceFeeds";
 import { makeTokenRegistrationProofMessage } from "../shared/tokenDeploymentProof";
 import { generateTreasuryWallet, hasTreasuryKey, getTreasuryAddress, getTreasuryBalance, sendTreasuryTransfer } from "./treasury";
 import {
@@ -459,6 +465,10 @@ type RouteRegistrar = {
 };
 
 export function registerRoutes(expressApp: Express) {
+  // Network snapshots written before this server version were collected from
+  // local test nodes. Only expose snapshots captured after the RPC-only
+  // collector below started, so legacy simulator rows are never labelled live.
+  const verifiedNetworkSnapshotsSince = new Date();
   // Express 5's broad PathParams overload can infer params as string | string[]
   // even for literal string routes. Keep this registrar string-route-only so
   // route handlers receive the correct string parameter types.
@@ -3422,18 +3432,30 @@ export function registerRoutes(expressApp: Express) {
 
   // ── Analytics ──────────────────────────────────────────────────────────────
   app.get("/api/analytics/overview", async (_req, res) => {
-    const [tokenPriceRow, validatorCount, nodeCount, txCount, tokenCount] = await Promise.all([
+    const [tokenPriceRow, validatorCount, nodeCount, txCount, tokenCount, oracleFeeds] = await Promise.all([
       storage.getTokenPrice(),
       storage.countActiveValidators(),
       storage.countOnlineNodes(),
       storage.countTransactions(),
       storage.countTokens(),
+      storage.getOracleFeeds().catch(() => []),
     ]);
+    const gydsFeed = (oracleFeeds as any[]).find(
+      (feed) => String(feed.feed_id ?? "").toUpperCase() === "GYDS/USD",
+    );
+    const priceHealth = getOracleFeedHealth(gydsFeed ?? { feed_id: "GYDS/USD" });
+    const livePrice = priceHealth.status === "live" && gydsFeed ? String(gydsFeed.value) : null;
     res.json({
-      price:              tokenPriceRow?.price              ?? "0.0000001",
-      totalSupply:        tokenPriceRow?.totalSupply        ?? "3000000000",
-      circulatingSupply:  tokenPriceRow?.circulatingSupply  ?? "0",
-      burnedTotal:        tokenPriceRow?.burnedTotal        ?? "0",
+      price:              livePrice,
+      priceStatus:        priceHealth.status,
+      priceSource:        priceHealth.source,
+      priceUpdatedAt:     priceHealth.sourceUpdatedAt,
+      priceUnavailableReason: priceHealth.error,
+      totalSupply:        tokenPriceRow?.totalSupply        ?? null,
+      circulatingSupply:  tokenPriceRow?.circulatingSupply  ?? null,
+      burnedTotal:        tokenPriceRow?.burnedTotal        ?? null,
+      tokenomicsUpdatedAt: tokenPriceRow?.updatedAt         ?? null,
+      metricsSource:      "application-database",
       activeValidators:   validatorCount,
       onlineNodes:        nodeCount,
       totalTransactions:  txCount,
@@ -4871,7 +4893,7 @@ export function registerRoutes(expressApp: Express) {
     });
   });
 
-  // ── Live Explorer: fetch real blocks from a running test node ────────────
+  // ── Live Explorer: use only network-verified configured RPC endpoints ────
   app.get("/api/explorer/live-blocks", async (req, res) => {
     const requestedCount = parseInt(String(req.query.count ?? "20"), 10);
     const count = Number.isFinite(requestedCount) ? Math.max(1, Math.min(requestedCount, 50)) : 20;
@@ -4879,71 +4901,102 @@ export function registerRoutes(expressApp: Express) {
     if (requestedNetwork !== "mainnet" && requestedNetwork !== "testnet") {
       return res.status(400).json({ ok: false, error: "network must be mainnet or testnet" });
     }
-    const all = testNodeManager.status() as any;
-    // Use only the selected network so the mobile explorer never mixes chain data.
-    let targetPort: number | null = null;
-    const prioritized = ["rpc", "fullnode", "boostnode", "lite", "validator"] as const;
-    const netStatus = all[requestedNetwork] ?? {};
-    for (const t of prioritized) {
-      if (netStatus[t]?.running) { targetPort = netStatus[t].port; break; }
-    }
-    if (!targetPort) {
-      return res.json({ ok: false, error: `No ${requestedNetwork} test nodes running`, blocks: [], blockHeight: 0, online: false, network: requestedNetwork });
-    }
     try {
-      const rpcBase = `http://localhost:${targetPort}`;
-      const rpc = async (method: string, params: any[]) => {
-        const r = await fetch(rpcBase, {
-          method: "POST", headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ jsonrpc: "2.0", method, params, id: 1 }),
-          signal: AbortSignal.timeout(5000),
-        });
-        const j = await readJsonBody<any>(r);
-        if (j.error) throw new Error(j.error.message);
-        return j.result;
-      };
-
-      const latestHex: string = await rpc("eth_blockNumber", []);
-      const latest = parseInt(latestHex, 16);
-
-      // Fetch last `count` blocks in parallel (batched)
+      const network = requestedNetwork as "mainnet" | "testnet";
+      const latestResponse = await callGydsRpcForNetwork(network, "eth_blockNumber", []);
+      const latestHex = latestResponse.result;
+      if (typeof latestHex !== "string" || !/^0x[0-9a-f]+$/i.test(latestHex)) {
+        throw new Error("Configured RPC returned an invalid block height.");
+      }
+      const latest = Number(BigInt(latestHex));
+      if (!Number.isSafeInteger(latest) || latest < 0) {
+        throw new Error("Configured RPC returned an out-of-range block height.");
+      }
       const heights = Array.from({ length: Math.min(count, latest + 1) }, (_, i) => latest - i);
-      const blockResults = await Promise.all(
-        heights.map(h => rpc("eth_getBlockByNumber", [`0x${h.toString(16)}`, true]).catch(() => null))
-      );
+      const blockResults = await Promise.all(heights.map((height) =>
+        callGydsRpcAtEndpoint(
+          latestResponse.endpoint,
+          "eth_getBlockByNumber",
+          [`0x${height.toString(16)}`, true],
+        ).catch(() => null),
+      ));
 
       const blocks = blockResults
         .filter(Boolean)
-        .filter((b: any) => typeof b.number === "string" && typeof b.hash === "string")
-        .map((b: any) => ({
-          height: parseInt(b.number, 16),
-          hash: b.hash,
-          previousHash: b.parentHash,
-          timestamp: parseInt(b.timestamp, 16) * 1000,
-          miner: b.miner,
-          gasUsed: parseInt(b.gasUsed, 16),
-          gasLimit: parseInt(b.gasLimit, 16),
-          txCount: Array.isArray(b.transactions) ? b.transactions.length : 0,
-          transactions: (Array.isArray(b.transactions) ? b.transactions : []).map((tx: any) =>
-            typeof tx === "string"
-              ? { id: tx, from: "", to: "", amount: 0, fee: 0, nonce: 0, timestamp: parseInt(b.timestamp, 16) * 1000, status: "confirmed" }
-              : { id: tx.hash, from: tx.from || "", to: tx.to || "", amount: Number(BigInt(tx.value || "0x0")) / 1e18, fee: 0, nonce: parseInt(tx.nonce || "0x0", 16), timestamp: parseInt(b.timestamp, 16) * 1000, status: "confirmed" }
-          ),
-          validator: b.miner || "",
-          validatorStake: null,
-          miningRewards: [],
-          signature: b.extraData || "0x",
-          finalized: true,
-          size: parseInt(b.size || "0x0", 16),
-          difficulty: b.difficulty,
-          extraData: b.extraData,
-        }));
+        .flatMap((block: any) => {
+          if (typeof block.number !== "string" || !/^0x[0-9a-f]+$/i.test(block.number) ||
+            typeof block.hash !== "string" || typeof block.parentHash !== "string") return [];
+          const timestampSeconds = typeof block.timestamp === "string" && /^0x[0-9a-f]+$/i.test(block.timestamp)
+            ? Number(BigInt(block.timestamp))
+            : Number.NaN;
+          if (!Number.isSafeInteger(timestampSeconds) || !Array.isArray(block.transactions)) return [];
+          const timestamp = timestampSeconds * 1000;
+          const transactions = block.transactions.flatMap((transaction: any) => {
+            const hash = typeof transaction === "string" ? transaction : transaction?.hash;
+            if (typeof hash !== "string" || !/^0x[a-f0-9]{64}$/i.test(hash)) return [];
+            const valueHex = typeof transaction === "object" ? transaction.value : null;
+            const nonceHex = typeof transaction === "object" ? transaction.nonce : null;
+            const amount = typeof valueHex === "string" && /^0x[0-9a-f]+$/i.test(valueHex)
+              ? Number(BigInt(valueHex)) / 1e18
+              : null;
+            const nonce = typeof nonceHex === "string" && /^0x[0-9a-f]+$/i.test(nonceHex)
+              ? Number(BigInt(nonceHex))
+              : null;
+            return [{
+              id: hash,
+              from: typeof transaction === "object" ? transaction.from ?? "" : "",
+              to: typeof transaction === "object" ? transaction.to ?? "" : "",
+              amount: Number.isFinite(amount) ? amount : null,
+              fee: null,
+              nonce,
+              timestamp,
+              status: "confirmed",
+            }];
+          });
+          const quantity = (value: unknown) =>
+            typeof value === "string" && /^0x[0-9a-f]+$/i.test(value) ? Number(BigInt(value)) : null;
+          return [{
+            height: Number(BigInt(block.number)),
+            hash: block.hash,
+            previousHash: block.parentHash,
+            timestamp,
+            txCount: transactions.length,
+            transactions,
+            validator: block.miner ?? block.author ?? "",
+            validatorStake: null,
+            miningRewards: [],
+            signature: block.extraData ?? "0x",
+            finalized: true,
+            size: quantity(block.size),
+            gasUsed: quantity(block.gasUsed),
+            gasLimit: quantity(block.gasLimit),
+          }];
+        });
       const uniqueBlocks = [...new Map(blocks.map((block: any) => [block.height, block])).values()]
         .sort((a: any, b: any) => b.height - a.height);
 
-      res.json({ ok: true, online: true, network: requestedNetwork, blockHeight: latest, blocks: uniqueBlocks, rpcPort: targetPort });
-    } catch (e: any) {
-      res.json({ ok: false, error: e.message, blocks: [], blockHeight: 0, online: false, network: requestedNetwork });
+      res.json({
+        ok: true,
+        online: true,
+        network: requestedNetwork,
+        chainId: latestResponse.chainId,
+        source: "configured-rpc",
+        asOf: new Date().toISOString(),
+        blockHeight: latest,
+        blocks: uniqueBlocks,
+      });
+    } catch (error: any) {
+      const status = error instanceof ConfiguredRpcUnavailableError ? 503 : 502;
+      res.status(status).json({
+        ok: false,
+        error: error?.message ?? "Configured chain RPC is unavailable.",
+        blocks: [],
+        blockHeight: null,
+        online: false,
+        network: requestedNetwork,
+        source: null,
+        asOf: null,
+      });
     }
   });
 
@@ -5162,6 +5215,27 @@ export function registerRoutes(expressApp: Express) {
   });
 
   // ── NFT ────────────────────────────────────────────────────────────────────
+  const unavailableExplorerData = (dataset: string, reason: string) => ({
+    dataset,
+    status: "unavailable" as const,
+    source: null,
+    asOf: null,
+    data: [],
+    reason,
+  });
+  app.get("/api/explorer/nfts", (_req, res) => {
+    res.json(unavailableExplorerData("nfts", "No verified on-chain NFT indexer is configured."));
+  });
+  app.get("/api/explorer/pools", (_req, res) => {
+    res.json(unavailableExplorerData("pools", "No verified on-chain liquidity-pool indexer is configured."));
+  });
+  app.get("/api/explorer/contracts", (_req, res) => {
+    res.json(unavailableExplorerData("contracts", "No verified contract discovery indexer is configured."));
+  });
+  app.get("/api/explorer/holders", (_req, res) => {
+    res.json(unavailableExplorerData("holders", "No verified token-holder indexer is configured."));
+  });
+
   app.get("/api/nft/collections", async (_req, res) => {
     try { res.json(await storage.getNftCollections()); }
     catch (e: any) { res.status(500).json({ error: e.message }); }
@@ -5470,8 +5544,10 @@ export function registerRoutes(expressApp: Express) {
   // ── Analytics: price history ───────────────────────────────────────────────
   app.get("/api/analytics/price-history/:coin", async (req, res) => {
     try {
-      const days = Math.min(Number(req.query.days) || 30, 90);
-      res.json(await storage.getPriceHistory(req.params.coin.toUpperCase(), days));
+      const requestedDays = Number(req.query.days);
+      const days = requestedDays === 7 || requestedDays === 90 ? requestedDays : 30;
+      res.setHeader("Cache-Control", "public, max-age=60");
+      res.json(await fetchMarketPriceHistory(req.params.coin, days));
     } catch (e: any) { res.status(500).json({ error: e.message }); }
   });
 
@@ -5565,8 +5641,13 @@ export function registerRoutes(expressApp: Express) {
   // ── Network Snapshots ──────────────────────────────────────────────────────
   app.get("/api/analytics/network-history", async (req, res) => {
     try {
-      const hours = parseInt(String(req.query.hours ?? '24'));
-      res.json(await storage.getNetworkHistory(Math.min(hours, 168)));
+      const hours = Math.max(1, Math.min(parseInt(String(req.query.hours ?? "24"), 10) || 24, 168));
+      const network = String(req.query.network ?? "mainnet").toLowerCase();
+      if (network !== "mainnet" && network !== "testnet") {
+        return res.status(400).json({ error: "network must be mainnet or testnet" });
+      }
+      const rows = await storage.getNetworkHistory(hours, network, verifiedNetworkSnapshotsSince);
+      res.json(rows.map((row: any) => ({ ...row, source: "configured-rpc" })));
     } catch (e: any) { res.status(500).json({ error: e.message }); }
   });
 
@@ -5649,12 +5730,19 @@ export function registerRoutes(expressApp: Express) {
 
   // ── Trade History ──────────────────────────────────────────────────────────
   app.get("/api/trades", async (req, res) => {
-    try {
-      const pair  = (req.query.pair as string) || 'GYDS/USDT';
-      const limit = Math.min(parseInt(req.query.limit as string) || 40, 100);
-      const trades = await (storage as any).getTradeHistory(pair, limit);
-      res.json(trades);
-    } catch (e: any) { res.status(500).json({ error: e.message }); }
+    res.setHeader("X-Data-Status", "unavailable");
+    res.setHeader("X-Data-Source", "none");
+    res.json([]);
+  });
+
+  app.get("/api/trades/status", (_req, res) => {
+    res.json({
+      status: "unavailable",
+      source: null,
+      asOf: null,
+      trades: [],
+      reason: "No chain-confirmed DEX trade indexer is configured.",
+    });
   });
 
   app.get("/v1/address/:address/balance", async (req, res) => {
