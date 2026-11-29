@@ -185,11 +185,69 @@ export async function startupMigrate(pool: Pool): Promise<void> {
       ip_address  TEXT,
       direction   TEXT DEFAULT 'in' NOT NULL,
       description TEXT,
-      is_active   BOOLEAN DEFAULT true NOT NULL,
+      is_active   BOOLEAN DEFAULT false NOT NULL,
       created_by  TEXT,
       created_at  TIMESTAMPTZ DEFAULT NOW(),
       updated_at  TIMESTAMPTZ DEFAULT NOW()
     )
+  `);
+  await run("fail2ban_jails", `
+    CREATE TABLE IF NOT EXISTS fail2ban_jails (
+      id          UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+      jail_name   TEXT NOT NULL,
+      is_enabled  BOOLEAN NOT NULL DEFAULT false,
+      max_retries INTEGER NOT NULL DEFAULT 5,
+      ban_time    INTEGER NOT NULL DEFAULT 3600,
+      find_time   INTEGER NOT NULL DEFAULT 600,
+      log_path    TEXT,
+      filter_name TEXT,
+      action      TEXT DEFAULT 'iptables-multiport',
+      description TEXT,
+      banned_ips  TEXT[] DEFAULT '{}',
+      created_by  TEXT,
+      created_at  TIMESTAMPTZ DEFAULT NOW(),
+      updated_at  TIMESTAMPTZ DEFAULT NOW()
+    )
+  `);
+  await run("rate_limit_rules", `
+    CREATE TABLE IF NOT EXISTS rate_limit_rules (
+      id                   UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+      name                 TEXT NOT NULL,
+      endpoint             TEXT NOT NULL,
+      requests_per_window  INTEGER NOT NULL DEFAULT 100,
+      window_seconds       INTEGER NOT NULL DEFAULT 60,
+      burst_limit          INTEGER NOT NULL DEFAULT 20,
+      action               TEXT NOT NULL DEFAULT 'throttle',
+      is_enabled           BOOLEAN NOT NULL DEFAULT false,
+      description          TEXT,
+      created_by           TEXT,
+      created_at           TIMESTAMPTZ DEFAULT NOW(),
+      updated_at           TIMESTAMPTZ DEFAULT NOW()
+    )
+  `);
+  await run("ddos_protection", `
+    CREATE TABLE IF NOT EXISTS ddos_protection (
+      id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+      name            TEXT NOT NULL,
+      protection_type TEXT NOT NULL DEFAULT 'syn_flood',
+      threshold       INTEGER NOT NULL DEFAULT 1000,
+      action          TEXT NOT NULL DEFAULT 'drop',
+      is_enabled      BOOLEAN NOT NULL DEFAULT false,
+      parameters      JSONB DEFAULT '{}'::jsonb,
+      description     TEXT,
+      created_by      TEXT,
+      created_at      TIMESTAMPTZ DEFAULT NOW(),
+      updated_at      TIMESTAMPTZ DEFAULT NOW()
+    )
+  `);
+  // Preset tables store dashboard configuration; new rows must remain disabled
+  // unless an administrator explicitly enables them. Updating defaults does
+  // not alter the state of any existing rule or jail.
+  await run("firewall_preset_defaults", `
+    ALTER TABLE IF EXISTS firewall_rules ALTER COLUMN is_active SET DEFAULT false;
+    ALTER TABLE IF EXISTS fail2ban_jails ALTER COLUMN is_enabled SET DEFAULT false;
+    ALTER TABLE IF EXISTS rate_limit_rules ALTER COLUMN is_enabled SET DEFAULT false;
+    ALTER TABLE IF EXISTS ddos_protection ALTER COLUMN is_enabled SET DEFAULT false;
   `);
 
   await run("audit_logs", `

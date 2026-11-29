@@ -218,8 +218,8 @@ const UfwRulesTab = () => {
 
       <div className="p-3 rounded-lg bg-primary/5 border border-primary/20 text-sm">
         <p className="text-muted-foreground">
-          <strong className="text-foreground">Default policy:</strong> Deny all incoming, Allow all outgoing.
-          Essential ports (22/SSH, 80/HTTP, 443/HTTPS, 30303/P2P, 8545/RPC) should be explicitly allowed.
+          <strong className="text-foreground">Saved UFW presets only:</strong> These settings are not applied to the Linux host.
+          New rules start disabled. Review source restrictions before enabling sensitive ports such as RPC or PostgreSQL.
         </p>
       </div>
 
@@ -244,6 +244,9 @@ const UfwRulesTab = () => {
                   <div className="flex items-center gap-2">
                     <Badge variant={rule.action === 'allow' ? 'default' : 'destructive'} className="text-xs uppercase">
                       {rule.action}
+                    </Badge>
+                    <Badge variant={rule.is_active ? 'default' : 'outline'} className="text-xs">
+                      {rule.is_active ? 'Enabled' : 'Disabled'}
                     </Badge>
                     <span className="text-sm font-mono">{rule.port || '*'}/{rule.protocol}</span>
                     <span className="text-xs text-muted-foreground">{rule.direction === 'in' ? '← IN' : '→ OUT'}</span>
@@ -758,8 +761,8 @@ const RateLimitTab = () => {
 
       <div className="p-3 rounded-lg bg-primary/5 border border-primary/20 text-sm">
         <p className="text-muted-foreground">
-          Rate limits apply per-IP. <strong className="text-foreground">Burst</strong> allows short spikes above the sustained rate.
-          Rules apply to Nginx reverse proxy and RPC endpoints.
+          <strong className="text-foreground">Saved rate-limit presets only:</strong> These rows do not change live application rate limiting or host configuration.
+          New rules start disabled; the application’s live protections are controlled separately above.
         </p>
       </div>
 
@@ -792,6 +795,9 @@ const RateLimitTab = () => {
               <div className="flex items-center gap-2">
                 <Badge variant={rule.action === 'ban' ? 'destructive' : 'secondary'} className="text-xs">
                   {rule.action}
+                </Badge>
+                <Badge variant={rule.is_enabled ? 'default' : 'outline'} className="text-xs">
+                  {rule.is_enabled ? 'Enabled' : 'Disabled'}
                 </Badge>
                 <Switch checked={rule.is_enabled} onCheckedChange={() => toggleRule(rule.id, rule.is_enabled)} />
                 <Button variant="ghost" size="icon" className="h-7 w-7 text-destructive" onClick={() => deleteRule(rule.id)}>
@@ -943,9 +949,13 @@ const DDoSProtectionTab = () => {
         </Dialog>
       </div>
 
+      <div className="rounded-lg border border-border/60 bg-secondary/10 p-3 text-xs text-muted-foreground">
+        Saved DDoS preset settings only. They are not applied to the Linux host or the application firewall; new presets start disabled.
+      </div>
+
       <div className="p-3 rounded-lg bg-destructive/5 border border-destructive/20 text-sm">
         <p className="text-muted-foreground">
-          <strong className="text-foreground">⚡ DDoS protection</strong> applies iptables and Nginx-level rules to mitigate volumetric and application-layer attacks on your node infrastructure.
+          <strong className="text-foreground">⚡ DDoS presets are saved settings only.</strong> This dashboard does not apply them to iptables, Nginx, the host, or the application firewall.
         </p>
       </div>
 
@@ -981,6 +991,9 @@ const DDoSProtectionTab = () => {
               <div className="flex items-center gap-2">
                 <Badge variant={cfg.action === 'drop' ? 'destructive' : 'secondary'} className="text-xs">
                   {cfg.action}
+                </Badge>
+                <Badge variant={cfg.is_enabled ? 'default' : 'outline'} className="text-xs">
+                  {cfg.is_enabled ? 'Enabled' : 'Disabled'}
                 </Badge>
                 <Switch checked={cfg.is_enabled} onCheckedChange={() => toggleConfig(cfg.id, cfg.is_enabled)} />
                 <Button variant="ghost" size="icon" className="h-7 w-7 text-destructive" onClick={() => deleteConfig(cfg.id)}>

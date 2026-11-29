@@ -2,6 +2,7 @@ import { pool } from "./db";
 import bcrypt from "bcryptjs";
 import { getReservedWalletConfiguration, TOTAL_GENESIS_SUPPLY } from "./reservedWallets";
 import { getBootstrapPasswordError } from "./bootstrapPasswords";
+import { DEFAULT_FAIL2BAN_JAILS } from "./fail2banPresets";
 
 
 // ─── Founder wallet ────────────────────────────────────────────────────────────
@@ -143,26 +144,92 @@ export async function seedFounder() {
 
 export async function seedFirewallDefaults() {
   try {
-    const { rows } = await pool.query(`SELECT COUNT(*) FROM firewall_rules`);
-    if (parseInt(rows[0].count, 10) > 0) return;
-
     const defaultRules = [
-      { rule_type: "port", action: "allow", protocol: "tcp", port: "22",   direction: "inbound",  description: "SSH" },
-      { rule_type: "port", action: "allow", protocol: "tcp", port: "80",   direction: "inbound",  description: "HTTP" },
-      { rule_type: "port", action: "allow", protocol: "tcp", port: "443",  direction: "inbound",  description: "HTTPS" },
-      { rule_type: "port", action: "allow", protocol: "tcp", port: "5001", direction: "inbound",  description: "App API" },
-      { rule_type: "port", action: "deny",  protocol: "tcp", port: "3306", direction: "inbound",  description: "Block MySQL" },
+      { rule_type: "ufw", action: "allow", protocol: "tcp", port: "22", direction: "in", description: "SSH access" },
+      { rule_type: "ufw", action: "allow", protocol: "tcp", port: "80", direction: "in", description: "HTTP web traffic" },
+      { rule_type: "ufw", action: "allow", protocol: "tcp", port: "443", direction: "in", description: "HTTPS web traffic" },
+      { rule_type: "ufw", action: "allow", protocol: "tcp", port: "30303", direction: "in", description: "Blockchain P2P (TCP)" },
+      { rule_type: "ufw", action: "allow", protocol: "udp", port: "30303", direction: "in", description: "Blockchain P2P (UDP)" },
+      { rule_type: "ufw", action: "allow", protocol: "tcp", port: "8545", direction: "in", description: "JSON-RPC (restrict to trusted sources before enabling)" },
+      { rule_type: "ufw", action: "allow", protocol: "tcp", port: "8546", direction: "in", description: "WebSocket RPC (restrict to trusted sources before enabling)" },
+      { rule_type: "ufw", action: "allow", protocol: "udp", port: "51820", direction: "in", description: "WireGuard VPN" },
+      { rule_type: "ufw", action: "deny", protocol: "tcp", port: "5432", direction: "in", description: "Block public PostgreSQL access" },
     ];
 
+    const { rows: existingFirewallRules } = await pool.query(
+      `SELECT rule_type, action, protocol, port, ip_address, direction FROM firewall_rules`,
+    );
+    const firewallKeys = new Set(existingFirewallRules.map((rule: any) => [
+      rule.rule_type, rule.action, rule.protocol, rule.port ?? "", rule.ip_address ?? "", rule.direction,
+    ].join("|")));
     for (const rule of defaultRules) {
+      const key = [rule.rule_type, rule.action, rule.protocol, rule.port, "", rule.direction].join("|");
+      if (firewallKeys.has(key)) continue;
       await pool.query(
         `INSERT INTO firewall_rules (id, rule_type, action, protocol, port, direction, description, is_active, created_at, updated_at)
-         VALUES (gen_random_uuid(), $1, $2, $3, $4, $5, $6, true, NOW(), NOW())
+         VALUES (gen_random_uuid(), $1, $2, $3, $4, $5, $6, false, NOW(), NOW())
          ON CONFLICT DO NOTHING`,
-        [rule.rule_type, rule.action, rule.protocol, rule.port, rule.direction, rule.description]
+        [rule.rule_type, rule.action, rule.protocol, rule.port, rule.direction, rule.description],
       );
+      firewallKeys.add(key);
     }
-    console.log("[seed] Default firewall rules created");
+
+    const { rows: existingJails } = await pool.query(`SELECT jail_name FROM fail2ban_jails`);
+    const jailNames = new Set(existingJails.map((jail: any) => String(jail.jail_name).toLowerCase()));
+    for (const jail of DEFAULT_FAIL2BAN_JAILS) {
+      const key = jail.jail_name.toLowerCase();
+      if (jailNames.has(key)) continue;
+      await pool.query(
+        `INSERT INTO fail2ban_jails
+           (id, jail_name, is_enabled, max_retries, ban_time, find_time, log_path, filter_name, action, description, created_at, updated_at)
+         VALUES (gen_random_uuid(), $1, false, $2, $3, $4, $5, $6, $7, $8, NOW(), NOW())
+         ON CONFLICT DO NOTHING`,
+        [jail.jail_name, jail.max_retries, jail.ban_time, jail.find_time, jail.log_path, jail.filter_name, jail.action, jail.description],
+      );
+      jailNames.add(key);
+    }
+
+    const defaultRateLimits = [
+      { name: "RPC API", endpoint: "/rpc", requests_per_window: 60, window_seconds: 60, burst_limit: 15, action: "throttle", description: "Starter limit for JSON-RPC requests." },
+      { name: "General API", endpoint: "/api/*", requests_per_window: 120, window_seconds: 60, burst_limit: 30, action: "throttle", description: "Starter limit for public API requests." },
+      { name: "Authentication", endpoint: "/api/auth/*", requests_per_window: 10, window_seconds: 60, burst_limit: 5, action: "throttle", description: "Starter limit for authentication endpoints." },
+    ];
+    const { rows: existingRateLimits } = await pool.query(`SELECT name, endpoint FROM rate_limit_rules`);
+    const rateLimitKeys = new Set(existingRateLimits.map((rule: any) => `${rule.name}|${rule.endpoint}`.toLowerCase()));
+    for (const rule of defaultRateLimits) {
+      const key = `${rule.name}|${rule.endpoint}`.toLowerCase();
+      if (rateLimitKeys.has(key)) continue;
+      await pool.query(
+        `INSERT INTO rate_limit_rules
+           (id, name, endpoint, requests_per_window, window_seconds, burst_limit, action, is_enabled, description, created_at, updated_at)
+         VALUES (gen_random_uuid(), $1, $2, $3, $4, $5, $6, false, $7, NOW(), NOW())
+         ON CONFLICT DO NOTHING`,
+        [rule.name, rule.endpoint, rule.requests_per_window, rule.window_seconds, rule.burst_limit, rule.action, rule.description],
+      );
+      rateLimitKeys.add(key);
+    }
+
+    const defaultDdosProtections = [
+      { name: "SYN flood starter", protection_type: "syn_flood", threshold: 1000, action: "drop", description: "Starter SYN flood threshold; saved configuration only." },
+      { name: "UDP flood starter", protection_type: "udp_flood", threshold: 1500, action: "drop", description: "Starter UDP flood threshold; saved configuration only." },
+      { name: "HTTP flood starter", protection_type: "http_flood", threshold: 500, action: "throttle", description: "Starter HTTP request flood threshold; saved configuration only." },
+      { name: "Connection limit starter", protection_type: "connection_limit", threshold: 200, action: "throttle", description: "Starter concurrent connection threshold; saved configuration only." },
+    ];
+    const { rows: existingDdos } = await pool.query(`SELECT name, protection_type FROM ddos_protection`);
+    const ddosKeys = new Set(existingDdos.map((rule: any) => `${rule.name}|${rule.protection_type}`.toLowerCase()));
+    for (const rule of defaultDdosProtections) {
+      const key = `${rule.name}|${rule.protection_type}`.toLowerCase();
+      if (ddosKeys.has(key)) continue;
+      await pool.query(
+        `INSERT INTO ddos_protection
+           (id, name, protection_type, threshold, action, is_enabled, description, created_at, updated_at)
+         VALUES (gen_random_uuid(), $1, $2, $3, $4, false, $5, NOW(), NOW())
+         ON CONFLICT DO NOTHING`,
+        [rule.name, rule.protection_type, rule.threshold, rule.action, rule.description],
+      );
+      ddosKeys.add(key);
+    }
+    console.log("[seed] Disabled firewall presets ensured");
   } catch (err: any) {
     console.warn("[seed] Firewall defaults error:", err.message);
   }

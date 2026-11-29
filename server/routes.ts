@@ -2232,7 +2232,7 @@ export function registerRoutes(expressApp: Express) {
     id: r.id, rule_type: r.ruleType ?? r.rule_type, action: r.action,
     protocol: r.protocol, port: r.port, ip_address: r.ipAddress ?? r.ip_address,
     direction: r.direction, description: r.description,
-    is_active: r.isActive ?? r.is_active ?? true,
+    is_active: r.isActive ?? r.is_active ?? false,
     created_at: r.createdAt ?? r.created_at,
   });
   const serJail = (r: any) => ({
@@ -2256,13 +2256,13 @@ export function registerRoutes(expressApp: Express) {
     requests_per_window: r.requestsPerWindow ?? r.requests_per_window ?? 100,
     window_seconds: r.windowSeconds ?? r.window_seconds ?? 60,
     burst_limit: r.burstLimit ?? r.burst_limit ?? 20,
-    action: r.action, is_enabled: r.isEnabled ?? r.is_enabled ?? true,
+    action: r.action, is_enabled: r.isEnabled ?? r.is_enabled ?? false,
     description: r.description, created_at: r.createdAt ?? r.created_at,
   });
   const serDdos = (r: any) => ({
     id: r.id, name: r.name, protection_type: r.protectionType ?? r.protection_type,
     threshold: r.threshold, action: r.action,
-    is_enabled: r.isEnabled ?? r.is_enabled ?? true,
+    is_enabled: r.isEnabled ?? r.is_enabled ?? false,
     description: r.description, created_at: r.createdAt ?? r.created_at,
   });
   // Input mappers: frontend snake_case → Drizzle camelCase
@@ -2292,18 +2292,7 @@ export function registerRoutes(expressApp: Express) {
     if (fail2banSeedPromise) return fail2banSeedPromise;
 
     fail2banSeedPromise = (async () => {
-      const marker = await storage.getConfig("fail2ban_default_jails_v1_seeded");
-      if (marker?.configValue?.initialized === true) {
-        return storage.getFail2banJails();
-      }
-
       const currentJails = await storage.getFail2banJails();
-      for (const jail of currentJails) {
-        if (jail.isEnabled !== false) {
-          await storage.updateFail2banJail(jail.id, { isEnabled: false });
-        }
-      }
-
       const existingNames = new Set(
         currentJails.map((jail: any) => String(jail.jailName ?? jail.jail_name).toLowerCase()),
       );
@@ -2321,13 +2310,8 @@ export function registerRoutes(expressApp: Express) {
           description: preset.description,
           createdBy: userId,
         } as any);
+        existingNames.add(preset.jail_name.toLowerCase());
       }
-
-      await storage.upsertConfig(
-        "fail2ban_default_jails_v1_seeded",
-        { initialized: true },
-        userId,
-      );
       return storage.getFail2banJails();
     })();
 
@@ -2364,7 +2348,8 @@ export function registerRoutes(expressApp: Express) {
     const rows = await storage.getFirewallRules(); res.json(rows.map(serFwRule));
   });
   app.post("/api/firewall/rules", requireAdmin, async (req, res) => {
-    const row = await storage.insertFirewallRule(mapFwRule(req.body) as any); res.json(serFwRule(row));
+    const body = { ...(req.body ?? {}), is_active: req.body?.is_active ?? false };
+    const row = await storage.insertFirewallRule(mapFwRule(body) as any); res.json(serFwRule(row));
   });
   app.patch("/api/firewall/rules/:id", requireAdmin, async (req, res) => {
     const row = await storage.updateFirewallRule(req.params.id, mapFwRule(req.body)); res.json(serFwRule(row));
@@ -2411,7 +2396,8 @@ export function registerRoutes(expressApp: Express) {
     const rows = await storage.getRateLimitRules(); res.json(rows.map(serRateLimit));
   });
   app.post("/api/firewall/rate-limits", requireAdmin, async (req, res) => {
-    const row = await storage.insertRateLimitRule(mapRateLimit(req.body) as any); res.json(serRateLimit(row));
+    const body = { ...(req.body ?? {}), is_enabled: req.body?.is_enabled ?? false };
+    const row = await storage.insertRateLimitRule(mapRateLimit(body) as any); res.json(serRateLimit(row));
   });
   app.patch("/api/firewall/rate-limits/:id", requireAdmin, async (req, res) => {
     const row = await storage.updateRateLimitRule(req.params.id, mapRateLimit(req.body)); res.json(serRateLimit(row));
@@ -2424,7 +2410,8 @@ export function registerRoutes(expressApp: Express) {
     const rows = await storage.getDdosProtection(); res.json(rows.map(serDdos));
   });
   app.post("/api/firewall/ddos", requireAdmin, async (req, res) => {
-    const row = await storage.insertDdosProtection(mapDdos(req.body) as any); res.json(serDdos(row));
+    const body = { ...(req.body ?? {}), is_enabled: req.body?.is_enabled ?? false };
+    const row = await storage.insertDdosProtection(mapDdos(body) as any); res.json(serDdos(row));
   });
   app.patch("/api/firewall/ddos/:id", requireAdmin, async (req, res) => {
     const row = await storage.updateDdosProtection(req.params.id, mapDdos(req.body)); res.json(serDdos(row));
