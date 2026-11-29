@@ -6,6 +6,26 @@ const CONFIG_KEY = 'bridge_networks_enabled';
 
 export type BridgeNetworkConfig = Record<string, boolean>;
 
+const readSavedConfig = (row: unknown): BridgeNetworkConfig | null => {
+  if (!row || typeof row !== 'object') return null;
+
+  const value = (row as { configValue?: unknown; config_value?: unknown }).configValue
+    ?? (row as { config_value?: unknown }).config_value;
+  const parsedValue = typeof value === 'string'
+    ? (() => {
+        try {
+          return JSON.parse(value);
+        } catch {
+          return null;
+        }
+      })()
+    : value;
+
+  return parsedValue && typeof parsedValue === 'object' && !Array.isArray(parsedValue)
+    ? parsedValue as BridgeNetworkConfig
+    : null;
+};
+
 export const useBridgeNetworks = () => {
   const [config, setConfig] = useState<BridgeNetworkConfig>({});
   const [loading, setLoading] = useState(true);
@@ -18,8 +38,9 @@ export const useBridgeNetworks = () => {
       .eq('config_key', CONFIG_KEY)
       .maybeSingle();
 
-    if (data?.config_value && typeof data.config_value === 'object' && !Array.isArray(data.config_value)) {
-      setConfig(data.config_value as BridgeNetworkConfig);
+    const savedConfig = readSavedConfig(data);
+    if (savedConfig) {
+      setConfig(savedConfig);
     } else {
       // Default: all enabled
       const defaults: BridgeNetworkConfig = {};
@@ -40,6 +61,6 @@ export const useBridgeNetworks = () => {
 export const saveBridgeNetworkConfig = async (cfg: BridgeNetworkConfig) => {
   const { error } = await supabase
     .from('admin_config')
-    .upsert({ config_key: CONFIG_KEY, config_value: cfg as any, updated_at: new Date().toISOString() }, { onConflict: 'config_key' });
+    .upsert({ config_key: CONFIG_KEY, config_value: cfg, updated_at: new Date().toISOString() }, { onConflict: 'config_key' });
   return error;
 };
