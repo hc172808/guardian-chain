@@ -146,7 +146,7 @@ export function NodeDetailsDrawer({ nodeId, vpnTunnelIp, isMain, onClose }: Prop
         body: JSON.stringify({ wireguardPublicKey: wireguardKeyDraft.trim() }),
       });
       if (!res.ok) throw new Error(await res.text());
-      toast({ title: 'WireGuard key saved', description: 'Refresh the WireGuard Peer Manager to generate the peer block.' });
+      toast({ title: 'WireGuard key saved', description: 'The node public key has been saved.' });
       setEditingWireguardKey(false);
       await load();
     } catch (e: any) {

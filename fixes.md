@@ -81,9 +81,9 @@
 - **Rules enforced server-side:** creation fee, max per user, symbol uniqueness, peg types, collateral models
 - **UI:** `StablecoinFactory.tsx` — 5-step wizard in DeFi → Stablecoins tab
 
-### WireGuard Peer Manager
-- **Files:** `src/components/admin/WireGuardPeerManager.tsx`
-- **Features:** Reads approved nodes, assigns 10.8.0.x tunnel IPs (server = 10.8.0.1), generates full wg0.conf + per-peer client configs, download/copy buttons
+### WireGuard Peer Support
+- **Admin Peer Manager UI:** Removed from Admin → Nodes.
+- **Retained:** Node-level key registration/config display, admin peer configuration and sync routes, and saved keys/settings.
 
 ### Cron Job System
 - **Files:** `server/routes.ts` (registry), `src/components/admin/CronJobManager.tsx`
@@ -187,12 +187,11 @@
 
 ---
 
-## 🛡️ WireGuard Peer Manager
+## 🛡️ WireGuard Peer Setup
 
-- Admin → Nodes tab → WireGuard Peers section
-- Assigns /30 subnet IPs sequentially (10.8.0.1 = server, peers start at 10.8.0.2)
-- Download: per-peer `wg0.conf` and full server config
-- Peer count shown on tab badge
+- The central Admin Peer Manager screen has been removed.
+- Admin → Nodes retains per-node public-key registration and peer-config display.
+- Existing admin peer configuration/sync APIs and saved WireGuard data remain in place.
 
 ---
 

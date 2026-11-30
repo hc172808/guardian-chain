@@ -57,7 +57,6 @@ import { CaptchaSecuritySettings } from '@/components/admin/CaptchaSecuritySetti
 import { TokenPricingManager } from '@/components/admin/TokenPricingManager';
 import { TokenManager } from '@/components/admin/TokenManager';
 import { NodeInstaller } from '@/components/admin/NodeInstaller';
-import { WireGuardPeerManager } from '@/components/admin/WireGuardPeerManager';
 import { AdminConsole } from '@/components/admin/AdminConsole';
 import { ComponentVisibility } from '@/components/admin/ComponentVisibility';
 import { MainnetPromotion } from '@/components/admin/MainnetPromotion';
@@ -1268,9 +1267,6 @@ const AdminContent = () => {
         <TabsContent value="nodes" className="space-y-6">
           {/* Genesis Network Manager */}
           <GenesisManager />
-
-          {/* WireGuard Peer Manager */}
-          <WireGuardPeerManager />
 
           {/* Add Node URL panel */}
           {(isFounder || isAdmin) && (

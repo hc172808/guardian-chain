@@ -52,7 +52,6 @@ externalPort = 3001
 [[ports]]
 localPort = 8545
 externalPort = 8000
-exposeLocalhost = true
 
 [[ports]]
 localPort = 8555
