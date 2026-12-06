@@ -1,5 +1,4 @@
 import { useEffect, useState } from 'react';
-import { cn } from '@/lib/utils';
 
 interface PriceSparklineProps {
   coinId: string;
@@ -37,9 +36,7 @@ export const PriceSparkline = ({ coinId, color = 'hsl(var(--primary))', width = 
           setIsUp(prices[prices.length - 1] >= prices[0]);
         }
       } catch {
-        // Generate mock sparkline data as fallback
-        const mock = Array.from({ length: 7 }, (_, i) => 100 + Math.sin(i * 0.8) * 10 + Math.random() * 5);
-        setPoints(mock);
+        setPoints([]);
       }
     };
 
@@ -47,7 +44,7 @@ export const PriceSparkline = ({ coinId, color = 'hsl(var(--primary))', width = 
   }, [coinId]);
 
   if (points.length < 2) {
-    return <div style={{ width, height }} className="bg-muted/30 rounded animate-pulse" />;
+    return <span style={{ width, height }} className="inline-flex items-center justify-center text-[10px] text-muted-foreground" aria-label="Price history unavailable">—</span>;
   }
 
   const min = Math.min(...points);

@@ -19,6 +19,7 @@ interface NetworkStats {
   totalTokens: number;
   liveNodes: number;
   networkHashRateThps: number;
+  posFinality?: number | null;
 }
 
 // Standalone explorer - no Layout wrapper, no auth required
@@ -199,7 +200,7 @@ const Explorer = () => {
   );
 
   // Stats: prefer network stats from API; fall back to live WS counts
-  const totalTxCount = networkStats?.totalTransactions
+  const totalTxCount = networkStats?.totalTransactions != null
     ? networkStats.totalTransactions.toLocaleString()
     : confirmedTxs.length.toString();
 
@@ -384,7 +385,7 @@ const Explorer = () => {
                       <div className="flex justify-between"><span className="text-muted-foreground">Miners</span><span className="font-mono">{networkStats.activeMiners}</span></div>
                       <div className="flex justify-between"><span className="text-muted-foreground">Total Txs</span><span className="font-mono">{networkStats.totalTransactions.toLocaleString()}</span></div>
                       <div className="flex justify-between"><span className="text-muted-foreground">Tokens</span><span className="font-mono">{networkStats.totalTokens}</span></div>
-                      <div className="flex justify-between"><span className="text-muted-foreground">PoS Finality</span><span className="text-neon-emerald font-mono">99.99%</span></div>
+                      <div className="flex justify-between"><span className="text-muted-foreground">PoS Finality</span><span className="text-neon-emerald font-mono">{networkStats.posFinality == null ? 'Not reported' : `${networkStats.posFinality}%`}</span></div>
                     </div>
                   </GlassCard>
                 )}
@@ -712,14 +713,15 @@ const ValidatorsTab = ({ network, searchQuery }: { network: 'mainnet' | 'testnet
 };
 
 // ── NFT Explorer Tab ─────────────────────────────────────────────────────────
-const DEMO_NFTS = [
-  { id: '001', name: 'Genesis Validator Badge', collection: 'GYDS Genesis', owner: '0xA1b2…ABCD', price: 2500, rarity: 'Legendary', image: null },
-  { id: '002', name: 'Founding Member Card #12', collection: 'GYDS Genesis', owner: '0xB2C3…BCDE', price: 1800, rarity: 'Epic', image: null },
-  { id: '003', name: 'GYDSchain OG #7', collection: 'GYDS OGs', owner: '0xC3D4…CDEF', price: 950, rarity: 'Rare', image: null },
-  { id: '004', name: 'Testnet Pioneer #23', collection: 'Testnet Heroes', owner: '0xD4E5…DEF0', price: 400, rarity: 'Uncommon', image: null },
-  { id: '005', name: 'Staking Star #55', collection: 'Staking Stars', owner: '0xE5F6…EF01', price: 320, rarity: 'Uncommon', image: null },
-  { id: '006', name: 'Block Producer #1', collection: 'Block Producers', owner: '0xF678…F012', price: 5000, rarity: 'Legendary', image: null },
-];
+interface ExplorerNft {
+  id: string;
+  name: string;
+  collection_name?: string;
+  owner_address?: string;
+  price?: string | number | null;
+  rarity?: string;
+  image_emoji?: string | null;
+}
 
 const RARITY_COLORS: Record<string, string> = {
   Legendary: 'bg-amber-500/20 text-amber-400 border-amber-500/30',
@@ -730,34 +732,40 @@ const RARITY_COLORS: Record<string, string> = {
 };
 
 const NFTExplorerTab = ({ searchQuery }: { searchQuery: string }) => {
-  const [nfts, setNfts] = useState(DEMO_NFTS);
+  const [nfts, setNfts] = useState<ExplorerNft[]>([]);
+  const [loading, setLoading] = useState(true);
+
   useEffect(() => {
+    let cancelled = false;
     fetch('/api/nfts?limit=20')
-      .then(r => r.ok ? r.json() : null)
-      .then(data => { if (Array.isArray(data) && data.length > 0) setNfts(data); })
-      .catch(() => {});
+      .then(r => r.ok ? r.json() : [])
+      .then(data => { if (!cancelled) setNfts(Array.isArray(data) ? data : []); })
+      .catch(() => { if (!cancelled) setNfts([]); })
+      .finally(() => { if (!cancelled) setLoading(false); });
+    return () => { cancelled = true; };
   }, []);
 
-  const filtered = nfts.filter(n => !searchQuery || n.name.toLowerCase().includes(searchQuery.toLowerCase()) || n.collection.toLowerCase().includes(searchQuery.toLowerCase()));
+  const query = searchQuery.toLowerCase();
+  const filtered = nfts.filter(n => !query || n.name.toLowerCase().includes(query) || (n.collection_name ?? '').toLowerCase().includes(query));
 
   return (
     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
       {filtered.map(nft => (
         <GlassCard key={nft.id} className="p-4 hover:border-primary/30 transition-colors">
-          <div className="aspect-square rounded-xl bg-gradient-to-br from-primary/20 via-violet-500/10 to-blue-500/20 flex items-center justify-center mb-3 border border-border/30">
-            <Image className="w-12 h-12 text-muted-foreground opacity-40" />
+          <div className="aspect-square rounded-xl bg-gradient-to-br from-primary/20 via-violet-500/10 to-blue-500/20 flex items-center justify-center mb-3 border border-border/30 text-6xl">
+            {nft.image_emoji || <Image className="w-12 h-12 text-muted-foreground opacity-40" />}
           </div>
           <div className="space-y-2">
             <div className="flex items-start justify-between gap-2">
               <div className="min-w-0">
                 <p className="font-medium text-sm truncate">{nft.name}</p>
-                <p className="text-xs text-muted-foreground truncate">{nft.collection}</p>
+                <p className="text-xs text-muted-foreground truncate">{nft.collection_name || 'Uncollected'}</p>
               </div>
-              <Badge variant="outline" className={cn('text-xs flex-shrink-0', RARITY_COLORS[nft.rarity])}>{nft.rarity}</Badge>
+              {nft.rarity && <Badge variant="outline" className={cn('text-xs flex-shrink-0', RARITY_COLORS[nft.rarity])}>{nft.rarity}</Badge>}
             </div>
-            <div className="flex items-center justify-between text-xs">
-              <span className="text-muted-foreground font-mono truncate">{nft.owner}</span>
-              <span className="font-bold text-primary flex-shrink-0">{nft.price.toLocaleString()} GYDS</span>
+            <div className="flex items-center justify-between text-xs gap-2">
+              <span className="text-muted-foreground font-mono truncate">{nft.owner_address || 'Owner not reported'}</span>
+              <span className="font-bold text-primary flex-shrink-0">{Number(nft.price ?? 0).toLocaleString()} GYDS</span>
             </div>
           </div>
         </GlassCard>
@@ -765,7 +773,7 @@ const NFTExplorerTab = ({ searchQuery }: { searchQuery: string }) => {
       {filtered.length === 0 && (
         <div className="col-span-full p-12 text-center text-muted-foreground">
           <Image className="w-8 h-8 mx-auto mb-2 opacity-40" />
-          <p>No NFTs found</p>
+          <p>{loading ? 'Loading NFTs…' : searchQuery ? 'No NFTs match your search' : 'No listed NFTs have been recorded'}</p>
         </div>
       )}
     </div>
@@ -773,19 +781,34 @@ const NFTExplorerTab = ({ searchQuery }: { searchQuery: string }) => {
 };
 
 // ── Pool Explorer Tab ─────────────────────────────────────────────────────────
-const DEMO_POOLS = [
-  { pair: 'GYDS / USDT', tvl: 2_840_000, volume24h: 1_240_000, apr: 24.5, fee: 0.3, token0: 'GYDS', token1: 'USDT' },
-  { pair: 'GYDS / ETH', tvl: 1_560_000, volume24h: 720_000, apr: 18.2, fee: 0.3, token0: 'GYDS', token1: 'ETH' },
-  { pair: 'GYDS / BNB', tvl: 920_000, volume24h: 340_000, apr: 31.8, fee: 0.3, token0: 'GYDS', token1: 'BNB' },
-  { pair: 'USDT / USDC', tvl: 4_200_000, volume24h: 2_100_000, apr: 8.4, fee: 0.05, token0: 'USDT', token1: 'USDC' },
-  { pair: 'GYDS / MATIC', tvl: 680_000, volume24h: 190_000, apr: 42.1, fee: 0.3, token0: 'GYDS', token1: 'MATIC' },
-  { pair: 'GYDS / AVAX', tvl: 490_000, volume24h: 130_000, apr: 38.7, fee: 0.3, token0: 'GYDS', token1: 'AVAX' },
-];
+interface ExplorerPool {
+  id: string;
+  token_a_symbol: string;
+  token_b_symbol: string;
+  tvl: string | number;
+  volume_24h: string | number;
+  apr: string | number;
+  fee_tier: string | number;
+}
 
 const fmtUSD = (n: number) => n >= 1_000_000 ? `$${(n / 1_000_000).toFixed(2)}M` : n >= 1_000 ? `$${(n / 1_000).toFixed(1)}K` : `$${n}`;
 
 const PoolExplorerTab = ({ searchQuery }: { searchQuery: string }) => {
-  const filtered = DEMO_POOLS.filter(p => !searchQuery || p.pair.toLowerCase().includes(searchQuery.toLowerCase()));
+  const [pools, setPools] = useState<ExplorerPool[]>([]);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    let cancelled = false;
+    fetch('/api/pools')
+      .then(r => r.ok ? r.json() : [])
+      .then(data => { if (!cancelled) setPools(Array.isArray(data) ? data : []); })
+      .catch(() => { if (!cancelled) setPools([]); })
+      .finally(() => { if (!cancelled) setLoading(false); });
+    return () => { cancelled = true; };
+  }, []);
+
+  const query = searchQuery.toLowerCase();
+  const filtered = pools.filter(p => !query || `${p.token_a_symbol} ${p.token_b_symbol}`.toLowerCase().includes(query));
   return (
     <GlassCard className="p-0 overflow-hidden">
       <div className="p-4 border-b border-border/50">
@@ -805,21 +828,21 @@ const PoolExplorerTab = ({ searchQuery }: { searchQuery: string }) => {
           </thead>
           <tbody className="divide-y divide-border/20">
             {filtered.map((pool, i) => (
-              <tr key={pool.pair} className="hover:bg-secondary/20 transition-colors">
+              <tr key={pool.id} className="hover:bg-secondary/20 transition-colors">
                 <td className="p-4 text-muted-foreground text-xs">{i + 1}</td>
                 <td className="p-4">
                   <div className="flex items-center gap-2">
                     <div className="flex -space-x-1">
-                      <div className="w-5 h-5 rounded-full bg-primary/30 border border-background flex items-center justify-center text-[9px] font-bold">{pool.token0[0]}</div>
-                      <div className="w-5 h-5 rounded-full bg-violet-500/30 border border-background flex items-center justify-center text-[9px] font-bold">{pool.token1[0]}</div>
+                      <div className="w-5 h-5 rounded-full bg-primary/30 border border-background flex items-center justify-center text-[9px] font-bold">{pool.token_a_symbol[0]}</div>
+                      <div className="w-5 h-5 rounded-full bg-violet-500/30 border border-background flex items-center justify-center text-[9px] font-bold">{pool.token_b_symbol[0]}</div>
                     </div>
-                    <span className="font-medium">{pool.pair}</span>
+                    <span className="font-medium">{pool.token_a_symbol} / {pool.token_b_symbol}</span>
                   </div>
                 </td>
-                <td className="p-4 text-right font-mono">{fmtUSD(pool.tvl)}</td>
-                <td className="p-4 text-right font-mono text-muted-foreground">{fmtUSD(pool.volume24h)}</td>
-                <td className="p-4 text-right font-bold text-neon-emerald">{pool.apr}%</td>
-                <td className="p-4 text-right text-muted-foreground">{pool.fee}%</td>
+                <td className="p-4 text-right font-mono">{fmtUSD(Number(pool.tvl))}</td>
+                <td className="p-4 text-right font-mono text-muted-foreground">{fmtUSD(Number(pool.volume_24h))}</td>
+                <td className="p-4 text-right font-bold text-neon-emerald">{Number(pool.apr)}%</td>
+                <td className="p-4 text-right text-muted-foreground">{Number(pool.fee_tier)}%</td>
               </tr>
             ))}
           </tbody>
@@ -827,7 +850,7 @@ const PoolExplorerTab = ({ searchQuery }: { searchQuery: string }) => {
         {filtered.length === 0 && (
           <div className="p-12 text-center text-muted-foreground">
             <Droplets className="w-8 h-8 mx-auto mb-2 opacity-40" />
-            <p>No pools found</p>
+            <p>{loading ? 'Loading pools…' : searchQuery ? 'No pools match your search' : 'No active liquidity pools have been recorded'}</p>
           </div>
         )}
       </div>
@@ -836,67 +859,99 @@ const PoolExplorerTab = ({ searchQuery }: { searchQuery: string }) => {
 };
 
 // ── Rich List Tab ─────────────────────────────────────────────────────────────
-const RICH_LIST = [
-  { rank: 1, address: '0xA1b2C3d4E5f6789012345678901234567890ABCD', label: 'Validator Pool', balance: 48_200_000, pct: 4.82, change: '+0.12%' },
-  { rank: 2, address: '0xB2C3D4E5F6789012345678901234567890ABCDE', label: 'Treasury', balance: 42_000_000, pct: 4.20, change: '0%' },
-  { rank: 3, address: '0xC3D4E5F6789012345678901234567890ABCDEF0', label: 'Team Lockup', balance: 35_000_000, pct: 3.50, change: '0%' },
-  { rank: 4, address: '0xD4E5F6789012345678901234567890ABCDEF01', label: 'Ecosystem Fund', balance: 28_500_000, pct: 2.85, change: '+0.03%' },
-  { rank: 5, address: '0xE5F6789012345678901234567890ABCDEF012', label: 'DEX Reserve', balance: 21_000_000, pct: 2.10, change: '-0.05%' },
-  { rank: 6, address: '0xF6789012345678901234567890ABCDEF0123', label: 'Staking Contract', balance: 18_400_000, pct: 1.84, change: '+0.08%' },
-  { rank: 7, address: '0x1234567890ABCDEF1234567890ABCDEF1234', label: '', balance: 12_100_000, pct: 1.21, change: '+0.01%' },
-  { rank: 8, address: '0x2345678901ABCDEF2345678901ABCDEF2345', label: '', balance: 9_800_000, pct: 0.98, change: '-0.02%' },
-  { rank: 9, address: '0x3456789012ABCDEF3456789012ABCDEF3456', label: '', balance: 8_200_000, pct: 0.82, change: '+0.00%' },
-  { rank: 10, address: '0x4567890123ABCDEF4567890123ABCDEF4567', label: '', balance: 7_450_000, pct: 0.75, change: '-0.01%' },
-];
+interface ExplorerHolder {
+  address: string;
+  label?: string;
+  balance: string | number;
+  pct?: string | number | null;
+}
 
-const RichListTab = () => (
-  <GlassCard className="p-0 overflow-hidden">
-    <div className="p-4 border-b border-border/50 flex items-center justify-between">
-      <h3 className="font-semibold flex items-center gap-2"><Trophy className="w-4 h-4 text-neon-amber" /> GYDS Rich List</h3>
-      <span className="text-xs text-muted-foreground">Top 10 holders by balance</span>
-    </div>
-    <div className="divide-y divide-border/20">
-      {RICH_LIST.map(h => (
-        <div key={h.rank} className="p-4 hover:bg-secondary/20 transition-colors flex items-center gap-4">
-          <div className="flex-shrink-0 w-8 text-center">
-            {h.rank <= 3 ? (
-              <Star className={cn('w-4 h-4 mx-auto', h.rank === 1 ? 'text-neon-amber' : h.rank === 2 ? 'text-gray-400' : 'text-amber-700')} />
-            ) : (
-              <span className="text-xs text-muted-foreground">#{h.rank}</span>
-            )}
-          </div>
-          <div className="flex-1 min-w-0">
-            {h.label && <p className="text-xs font-medium text-primary mb-0.5">{h.label}</p>}
-            <p className="text-xs font-mono text-muted-foreground truncate">{h.address}</p>
-          </div>
-          <div className="text-right flex-shrink-0 space-y-0.5">
-            <p className="font-bold text-sm">{(h.balance / 1_000_000).toFixed(2)}M GYDS</p>
-            <div className="flex items-center gap-2 justify-end">
-              <span className="text-xs text-muted-foreground">{h.pct}%</span>
-              <span className={cn('text-xs font-mono', h.change.startsWith('+') ? 'text-neon-emerald' : h.change === '0%' ? 'text-muted-foreground' : 'text-destructive')}>{h.change}</span>
+const RichListTab = () => {
+  const [holders, setHolders] = useState<ExplorerHolder[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [reason, setReason] = useState('');
+
+  useEffect(() => {
+    let cancelled = false;
+    fetch('/api/explorer/holders')
+      .then(r => r.ok ? r.json() : null)
+      .then(payload => {
+        if (cancelled) return;
+        setHolders(Array.isArray(payload?.data) ? payload.data : []);
+        setReason(payload?.reason ?? '');
+      })
+      .catch(() => { if (!cancelled) setReason('Holder data is temporarily unavailable.'); })
+      .finally(() => { if (!cancelled) setLoading(false); });
+    return () => { cancelled = true; };
+  }, []);
+
+  return (
+    <GlassCard className="p-0 overflow-hidden">
+      <div className="p-4 border-b border-border/50 flex items-center justify-between">
+        <h3 className="font-semibold flex items-center gap-2"><Trophy className="w-4 h-4 text-neon-amber" /> GYDS Rich List</h3>
+        <span className="text-xs text-muted-foreground">Verified holders by balance</span>
+      </div>
+      <div className="divide-y divide-border/20">
+        {holders.map((h, index) => (
+          <div key={h.address} className="p-4 hover:bg-secondary/20 transition-colors flex items-center gap-4">
+            <div className="flex-shrink-0 w-8 text-center">
+              {index < 3 ? (
+                <Star className={cn('w-4 h-4 mx-auto', index === 0 ? 'text-neon-amber' : index === 1 ? 'text-gray-400' : 'text-amber-700')} />
+              ) : (
+                <span className="text-xs text-muted-foreground">#{index + 1}</span>
+              )}
+            </div>
+            <div className="flex-1 min-w-0">
+              {h.label && <p className="text-xs font-medium text-primary mb-0.5">{h.label}</p>}
+              <p className="text-xs font-mono text-muted-foreground truncate">{h.address}</p>
+            </div>
+            <div className="text-right flex-shrink-0 space-y-0.5">
+              <p className="font-bold text-sm">{Number(h.balance).toLocaleString()} GYDS</p>
+              {h.pct != null && <span className="text-xs text-muted-foreground">{Number(h.pct)}%</span>}
             </div>
           </div>
-        </div>
-      ))}
-    </div>
-    <div className="p-4 border-t border-border/30 text-center text-xs text-muted-foreground">
-      Balances refresh every 30 seconds • Data from testnet
-    </div>
-  </GlassCard>
-);
+        ))}
+        {holders.length === 0 && (
+          <div className="p-12 text-center text-muted-foreground">
+            <Trophy className="w-8 h-8 mx-auto mb-2 opacity-40" />
+            <p>{loading ? 'Loading holders…' : reason || 'No verified holder data is available'}</p>
+          </div>
+        )}
+      </div>
+    </GlassCard>
+  );
+};
 
 // ── Contracts Tab ─────────────────────────────────────────────────────────────
-const DEMO_CONTRACTS = [
-  { address: '0xABCDEF1234567890ABCDEF1234567890ABCDEF12', name: 'GYDSwap Router', type: 'DEX Router', verified: true, txCount: 128_441, creator: '0xNETLIFEGY' },
-  { address: '0xBCDEF12345678901BCDEF12345678901BCDEF123', name: 'GYDSwap Factory', type: 'AMM Factory', verified: true, txCount: 42_003, creator: '0xNETLIFEGY' },
-  { address: '0xCDEF123456789012CDEF123456789012CDEF1234', name: 'GydsSwapFarm', type: 'LP Farm', verified: true, txCount: 31_200, creator: '0xNETLIFEGY' },
-  { address: '0xDEF1234567890123DEF1234567890123DEF12345', name: 'WGYDS', type: 'Wrapped Token', verified: true, txCount: 98_772, creator: '0xNETLIFEGY' },
-  { address: '0xEF12345678901234EF12345678901234EF123456', name: 'StakingPool', type: 'Staking', verified: true, txCount: 18_905, creator: '0xNETLIFEGY' },
-  { address: '0xF123456789012345F123456789012345F1234567', name: 'InsurancePool', type: 'Insurance', verified: false, txCount: 7_201, creator: '0xNETLIFEGY' },
-];
+interface ExplorerContract {
+  address: string;
+  name: string;
+  type: string;
+  verified: boolean;
+  txCount: string | number;
+}
 
 const ContractsTab = ({ searchQuery }: { searchQuery: string }) => {
-  const filtered = DEMO_CONTRACTS.filter(c => !searchQuery || c.name.toLowerCase().includes(searchQuery.toLowerCase()) || c.address.toLowerCase().includes(searchQuery.toLowerCase()) || c.type.toLowerCase().includes(searchQuery.toLowerCase()));
+  const [contracts, setContracts] = useState<ExplorerContract[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [reason, setReason] = useState('');
+
+  useEffect(() => {
+    let cancelled = false;
+    fetch('/api/explorer/contracts')
+      .then(r => r.ok ? r.json() : null)
+      .then(payload => {
+        if (cancelled) return;
+        setContracts(Array.isArray(payload?.data) ? payload.data : []);
+        setReason(payload?.reason ?? '');
+      })
+      .catch(() => { if (!cancelled) setReason('Contract data is temporarily unavailable.'); })
+      .finally(() => { if (!cancelled) setLoading(false); });
+    return () => { cancelled = true; };
+  }, []);
+
+  const query = searchQuery.toLowerCase();
+  const filtered = contracts.filter(c => !query || c.name.toLowerCase().includes(query) || c.address.toLowerCase().includes(query) || c.type.toLowerCase().includes(query));
   return (
     <GlassCard className="p-0 overflow-hidden">
       <div className="p-4 border-b border-border/50">
@@ -917,7 +972,7 @@ const ContractsTab = ({ searchQuery }: { searchQuery: string }) => {
               <p className="text-xs font-mono text-muted-foreground truncate">{contract.address}</p>
             </div>
             <div className="text-right flex-shrink-0">
-              <p className="text-sm font-bold">{contract.txCount.toLocaleString()}</p>
+              <p className="text-sm font-bold">{Number(contract.txCount).toLocaleString()}</p>
               <p className="text-xs text-muted-foreground">transactions</p>
             </div>
           </div>
@@ -925,7 +980,7 @@ const ContractsTab = ({ searchQuery }: { searchQuery: string }) => {
         {filtered.length === 0 && (
           <div className="p-12 text-center text-muted-foreground">
             <Code2 className="w-8 h-8 mx-auto mb-2 opacity-40" />
-            <p>No contracts found</p>
+            <p>{loading ? 'Loading contracts…' : searchQuery ? 'No contracts match your search' : reason || 'No verified contracts have been indexed'}</p>
           </div>
         )}
       </div>

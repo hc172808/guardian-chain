@@ -1,4 +1,14 @@
-# Installer debugging
+# Task roadmap
+
+## Remove demo and mock data
+
+- [ ] Inventory user-facing sample records, simulated metrics, fake activity, and fallback demo data.
+- [ ] Replace demo content with live queries or honest empty/unavailable states without changing real records.
+- [ ] Review stored records and delete only clearly marked demo data; preserve founder, user, treasury, and blockchain records.
+- [ ] Run focused regression checks and verify the main screens render without demo content.
+- [ ] Record the completed cleanup in todo.md.
+
+## Installer debugging
 
 - [ ] Audit and verify locally bundled node sources against `nodes-requirements.md`; establish real chain compatibility before production use.
 - [ ] Fix master-installer argument handling, dependency preflight and unattended child-script execution.

@@ -6,7 +6,7 @@ import { Badge } from '@/components/ui/badge';
 import { api } from '@/lib/api';
 import { useAuth } from '@/contexts/AuthContext';
 import { useNavigate } from 'react-router-dom';
-import { Star, Coins, Trash2, TrendingUp, TrendingDown, Loader2, ArrowLeft } from 'lucide-react';
+import { Star, Coins, Trash2, Loader2, ArrowLeft } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
 import { motion } from 'framer-motion';
 
@@ -75,12 +75,6 @@ const WatchlistPage = () => {
     fetchWatchlist();
   };
 
-  // Simulated 24h change based on liquidity hash
-  const get24hChange = (token: WatchlistToken['tokens']) => {
-    const seed = token.name.length * 7 + token.gyds_liquidity;
-    return ((seed % 200) - 80) / 10;
-  };
-
   const getPrice = (token: WatchlistToken['tokens']) => {
     const supply = Number(token.total_supply) || 0;
     const liq = Number(token.gyds_liquidity) || 0;
@@ -135,9 +129,7 @@ const WatchlistPage = () => {
             {/* Token List */}
             <div className="space-y-3">
               {watchlist.map((item, i) => {
-                const change = get24hChange(item.tokens);
                 const price = getPrice(item.tokens);
-                const isPositive = change >= 0;
                 return (
                   <motion.div
                     key={item.id}
@@ -165,11 +157,8 @@ const WatchlistPage = () => {
                         </div>
                         <div className="flex items-center gap-4">
                           <div className="text-right">
-                            <p className="font-mono font-semibold">${price.toFixed(6)}</p>
-                            <div className={`flex items-center gap-1 text-sm ${isPositive ? 'text-emerald-400' : 'text-red-400'}`}>
-                              {isPositive ? <TrendingUp className="h-3 w-3" /> : <TrendingDown className="h-3 w-3" />}
-                              <span>{isPositive ? '+' : ''}{change.toFixed(1)}%</span>
-                            </div>
+                            <p className="font-mono font-semibold">{price.toFixed(6)} GYDS</p>
+                            <p className="text-xs text-muted-foreground">Derived from recorded liquidity</p>
                           </div>
                           <div className="text-right">
                             <p className="text-xs text-muted-foreground">Liquidity</p>
