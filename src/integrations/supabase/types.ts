@@ -10,28 +10,29 @@ export type Database = {
   // Allows to automatically instantiate createClient with right options
   // instead of createClient<Database, { PostgrestVersion: 'XX' }>(URL, KEY)
   __InternalSupabase: {
-    PostgrestVersion: "14.5"
+    PostgrestVersion: "14.1"
   }
   public: {
     Tables: {
       admin_config: {
         Row: {
           config_key: string
-          config_value: Json
+          config_value: NonNullable<Json>
           id: string
           updated_at: string
           updated_by: string | null
         }
+        ComputedFields: never
         Insert: {
           config_key: string
-          config_value: Json
+          config_value: NonNullable<Json>
           id?: string
           updated_at?: string
           updated_by?: string | null
         }
         Update: {
           config_key?: string
-          config_value?: Json
+          config_value?: NonNullable<Json>
           id?: string
           updated_at?: string
           updated_by?: string | null
@@ -43,7 +44,7 @@ export type Database = {
           action: string
           category: string
           created_at: string
-          details: Json
+          details: NonNullable<Json>
           id: string
           model: string | null
           severity: string
@@ -52,11 +53,12 @@ export type Database = {
           subject_user_id: string | null
           summary: string
         }
+        ComputedFields: never
         Insert: {
           action?: string
           category: string
           created_at?: string
-          details?: Json
+          details?: NonNullable<Json>
           id?: string
           model?: string | null
           severity: string
@@ -69,7 +71,7 @@ export type Database = {
           action?: string
           category?: string
           created_at?: string
-          details?: Json
+          details?: NonNullable<Json>
           id?: string
           model?: string | null
           severity?: string
@@ -93,6 +95,7 @@ export type Database = {
           user_email: string | null
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           action: string
           category?: string
@@ -130,6 +133,7 @@ export type Database = {
           updated_at: string
           updated_by: string | null
         }
+        ComputedFields: never
         Insert: {
           category: string
           description: string
@@ -166,6 +170,7 @@ export type Database = {
           solidity_code: string
           updated_at: string
         }
+        ComputedFields: never
         Insert: {
           abi?: Json | null
           category?: string
@@ -208,6 +213,7 @@ export type Database = {
           threshold: number
           updated_at: string
         }
+        ComputedFields: never
         Insert: {
           action?: string
           created_at?: string
@@ -246,6 +252,7 @@ export type Database = {
           updated_at: string
           updated_by: string | null
         }
+        ComputedFields: never
         Insert: {
           content: string
           created_at?: string
@@ -283,6 +290,7 @@ export type Database = {
           max_retries: number
           updated_at: string
         }
+        ComputedFields: never
         Insert: {
           action?: string | null
           ban_time?: number
@@ -328,6 +336,7 @@ export type Database = {
           user_id: string
           wallet_address: string
         }
+        ComputedFields: never
         Insert: {
           amount: number
           created_at?: string
@@ -361,6 +370,7 @@ export type Database = {
           is_enabled: boolean
           updated_at: string
         }
+        ComputedFields: never
         Insert: {
           admin_only?: boolean
           created_at?: string
@@ -398,6 +408,7 @@ export type Database = {
           rule_type: string
           updated_at: string
         }
+        ComputedFields: never
         Insert: {
           action?: string
           created_at?: string
@@ -438,6 +449,7 @@ export type Database = {
           list_type: string
           reason: string | null
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           created_by?: string | null
@@ -475,6 +487,7 @@ export type Database = {
           updated_at: string
           volume_24h: number
         }
+        ComputedFields: never
         Insert: {
           apr?: number
           created_at?: string
@@ -525,6 +538,7 @@ export type Database = {
           updated_at: string
           uptime: number
         }
+        ComputedFields: never
         Insert: {
           address: string
           blocks_proposed?: number
@@ -582,6 +596,7 @@ export type Database = {
           valid_shares: number | null
           wireguard_public_key: string | null
         }
+        ComputedFields: never
         Insert: {
           approved_at?: string | null
           approved_by?: string | null
@@ -641,6 +656,7 @@ export type Database = {
           updated_at: string
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           email?: string | null
@@ -674,6 +690,7 @@ export type Database = {
           updated_at: string
           window_seconds: number
         }
+        ComputedFields: never
         Insert: {
           action?: string
           burst_limit?: number
@@ -723,6 +740,7 @@ export type Database = {
           updated_at: string
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           abi?: Json | null
           bytecode?: string | null
@@ -792,6 +810,7 @@ export type Database = {
           token_id: string | null
           updated_at: string
         }
+        ComputedFields: never
         Insert: {
           bonding_curve_steepness?: number
           bonding_curve_type?: string
@@ -858,6 +877,7 @@ export type Database = {
           usdt_amount: number | null
           wallet_address: string
         }
+        ComputedFields: never
         Insert: {
           amount: number
           created_at?: string
@@ -891,6 +911,7 @@ export type Database = {
           total_supply: number
           updated_at: string
         }
+        ComputedFields: never
         Insert: {
           burned_total?: number
           circulating_supply?: number
@@ -920,6 +941,7 @@ export type Database = {
           triggered_at: string | null
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           direction?: string
@@ -957,6 +979,7 @@ export type Database = {
           token_id: string
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           id?: string
@@ -1014,6 +1037,7 @@ export type Database = {
           updated_at: string
           website: string | null
         }
+        ComputedFields: never
         Insert: {
           address: string
           burned_supply?: number
@@ -1099,6 +1123,7 @@ export type Database = {
           user_id: string
           wallet_id: string | null
         }
+        ComputedFields: never
         Insert: {
           amount: number
           block_height?: number | null
@@ -1143,6 +1168,7 @@ export type Database = {
           role: Database["public"]["Enums"]["app_role"]
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           id?: string
           role?: Database["public"]["Enums"]["app_role"]
@@ -1166,6 +1192,7 @@ export type Database = {
           user_id: string
           validator_id: string
         }
+        ComputedFields: never
         Insert: {
           amount?: number
           created_at?: string
@@ -1205,6 +1232,7 @@ export type Database = {
           pin_hash: string
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           address: string
           created_at?: string
@@ -1232,6 +1260,7 @@ export type Database = {
           enabled_count: number | null
           total: number | null
         }
+        ComputedFields: never
         Relationships: []
       }
     }
