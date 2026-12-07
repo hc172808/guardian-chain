@@ -15,7 +15,7 @@ vi.mock('@/integrations/supabase/client', () => ({
           maybeSingle: async () => ({ data: bridgeConfigStore.row, error: null }),
         }),
       }),
-      upsert: async (value: unknown) => {
+      upsert: async (value: { config_key: string; config_value: Record<string, boolean>; updated_at: string }) => {
         bridgeConfigStore.saved = value;
         return { error: null };
       },

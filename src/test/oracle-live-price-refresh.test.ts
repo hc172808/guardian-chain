@@ -106,10 +106,10 @@ describe("automatic oracle price refresh", () => {
 
 describe("verified market price history", () => {
   it("returns timestamped CoinGecko candles for allowlisted assets", async () => {
-    const history = vi.fn(async () => jsonResponse([
+    const history = vi.fn<typeof fetch>(async () => jsonResponse([
       [now - 2 * 60 * 60_000, 100, 110, 95, 105],
       [now - 60 * 60_000, 105, 115, 100, 112],
-    ])) as unknown as typeof fetch;
+    ]));
 
     const result = await fetchMarketPriceHistory("ETH", 7, history, now);
 
