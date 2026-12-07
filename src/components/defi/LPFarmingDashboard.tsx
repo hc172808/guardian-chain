@@ -29,14 +29,6 @@ interface FarmPool {
   stakedLP: number;
 }
 
-const FALLBACK_FARMS: FarmPool[] = [
-  { id: 'f1', name: 'GYDS-USDT',  pair: 'GYDS / USDT',  apr: 142.5, tvl: 2_400_000, multiplier: '40x', tag: 'hot',     earned: 0, stakedLP: 0 },
-  { id: 'f2', name: 'GYDS-ETH',   pair: 'GYDS / ETH',   apr: 98.3,  tvl: 1_100_000, multiplier: '20x', tag: 'boosted', earned: 0, stakedLP: 0 },
-  { id: 'f3', name: 'GYDS-BNB',   pair: 'GYDS / BNB',   apr: 74.1,  tvl: 650_000,   multiplier: '10x', tag: null,      earned: 0, stakedLP: 0 },
-  { id: 'f4', name: 'USDT-USDC',  pair: 'USDT / USDC',  apr: 18.7,  tvl: 5_200_000, multiplier: '2x',  tag: 'new',     earned: 0, stakedLP: 0 },
-  { id: 'f5', name: 'GYDS-MATIC', pair: 'GYDS / MATIC', apr: 56.9,  tvl: 380_000,   multiplier: '5x',  tag: null,      earned: 0, stakedLP: 0 },
-];
-
 const TAG_STYLE: Record<string, string> = {
   hot:     'bg-red-500/20 text-red-400 border-red-500/30',
   new:     'bg-emerald-500/20 text-emerald-400 border-emerald-500/30',
@@ -52,7 +44,7 @@ const fmt = (n: number) =>
 export const LPFarmingDashboard = () => {
   const { toast } = useToast();
   const { address } = useWalletConnect();
-  const [farms, setFarms] = useState<FarmPool[]>(FALLBACK_FARMS);
+  const [farms, setFarms] = useState<FarmPool[]>([]);
   const [chainPools, setChainPools] = useState<PoolInfo[]>([]);
   const [expanded, setExpanded] = useState<string | null>(null);
   const [stakeAmount, setStakeAmount] = useState('');
@@ -65,10 +57,12 @@ export const LPFarmingDashboard = () => {
       const res = await fetch('/api/farms');
       if (res.ok) {
         const data = await res.json();
-        if (Array.isArray(data) && data.length > 0) setFarms(data);
+        setFarms(Array.isArray(data) ? data : []);
+      } else {
+        setFarms([]);
       }
     } catch {
-      // keep fallback
+      setFarms([]);
     } finally {
       setFetchingFarms(false);
     }

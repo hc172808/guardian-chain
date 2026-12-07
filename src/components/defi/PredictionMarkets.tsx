@@ -1,3 +1,4 @@
+import { useAuth } from '@/contexts/AuthContext';
 import { useState, useEffect } from 'react';
 import { GlassCard } from '@/components/ui/GlassCard';
 import { Button } from '@/components/ui/button';
@@ -45,13 +46,14 @@ export const PredictionMarkets = () => {
   const [loading, setLoading] = useState(true);
   const [filterCat, setFilterCat] = useState('All');
   const [betAmounts, setBetAmounts] = useState<Record<string, string>>({});
-  const [isLoggedIn, setIsLoggedIn] = useState(true); // Mock auth state
+  const { user } = useAuth();
+  const isLoggedIn = Boolean(user);
 
   const fetchMarkets = async () => {
     try {
       const res = await fetch('/api/predict/markets');
       const data = await res.json();
-      setMarkets(data);
+      setMarkets(res.ok && Array.isArray(data) ? data : []);
     } catch (err) {
       console.error('Failed to fetch markets', err);
     } finally {
@@ -60,11 +62,11 @@ export const PredictionMarkets = () => {
   };
 
   const fetchBets = async () => {
-    if (!isLoggedIn) return;
+    if (!isLoggedIn) { setMyBets([]); return; }
     try {
       const res = await fetch('/api/predict/bets');
       const data = await res.json();
-      setMyBets(data);
+      setMyBets(res.ok && Array.isArray(data) ? data : []);
     } catch (err) {
       console.error('Failed to fetch bets', err);
     }
@@ -96,6 +98,7 @@ export const PredictionMarkets = () => {
         body: JSON.stringify({ marketId, side, amount }),
       });
       const data = await res.json();
+      if (!res.ok) throw new Error('Bet was not accepted.');
       toast({
         title: `Bet placed — ${side.toUpperCase()}`,
         description: `Potential payout: ${data.payout} GYDS`,

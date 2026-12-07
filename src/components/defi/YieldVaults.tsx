@@ -41,39 +41,6 @@ interface VaultPosition {
   depositedAt: string;
 }
 
-const VAULTS_FALLBACK: Vault[] = [
-  {
-    id: 'gyds-stake', name: 'GYDS Auto-Stake', icon: '◇', token: 'GYDS',
-    strategy: 'Stake GYDS, auto-compound rewards every 24h. No lock-up.',
-    apy: 18.5, tvl: 8_500_000, risk: 'low', autoCompound: true,
-    capacity: 20_000_000, filled: 8_500_000, depositors: 1240
-  },
-  {
-    id: 'lp-compound', name: 'GYDS/GYD LP Vault', icon: '🔄', token: 'GYDS-GYD LP',
-    strategy: 'Deposit GYDS/GYD LP tokens. Vault auto-compounds swap fees + farming rewards.',
-    apy: 42.3, tvl: 3_200_000, risk: 'medium', autoCompound: true, lockDays: 7,
-    capacity: 10_000_000, filled: 3_200_000, depositors: 450
-  },
-  {
-    id: 'gyd-stable', name: 'GYD Stablecoin Yield', icon: '$', token: 'GYD',
-    strategy: 'Deposit GYD stablecoin, earn yield from protocol revenue sharing.',
-    apy: 8.2, tvl: 1_800_000, risk: 'low', autoCompound: true,
-    capacity: 5_000_000, filled: 1_800_000, depositors: 890
-  },
-  {
-    id: 'gyds-boost', name: 'GYDS Boosted Vault', icon: '⚡', token: 'GYDS',
-    strategy: '30-day lock for boosted rewards. 3× multiplier on staking APY.',
-    apy: 55.5, tvl: 2_100_000, risk: 'medium', autoCompound: false, lockDays: 30,
-    capacity: 5_000_000, filled: 2_100_000, depositors: 320
-  },
-  {
-    id: 'validator-boost', name: 'Validator Rewards Vault', icon: '🛡️', token: 'GYDS',
-    strategy: 'Delegate to top validators via the vault. Vault optimizes delegation automatically.',
-    apy: 25.8, tvl: 12_000_000, risk: 'low', autoCompound: true,
-    capacity: 50_000_000, filled: 12_000_000, depositors: 2100
-  },
-];
-
 const RISK_CONFIG = {
   low:    { label: 'Low Risk',    color: 'text-emerald-400 bg-emerald-500/10 border-emerald-500/30' },
   medium: { label: 'Medium Risk', color: 'text-amber-400 bg-amber-500/10 border-amber-500/30' },
@@ -100,10 +67,10 @@ export const YieldVaults = () => {
       if (res.ok) {
         setVaults(await res.json());
       } else {
-        setVaults(VAULTS_FALLBACK);
+        setVaults([]);
       }
     } catch (err) {
-      setVaults(VAULTS_FALLBACK);
+      setVaults([]);
     } finally {
       setLoadingVaults(false);
     }
@@ -231,6 +198,8 @@ export const YieldVaults = () => {
           ))
         )}
       </div>
+
+      {!loadingVaults && vaults.length === 0 && <p className="py-8 text-center text-sm text-muted-foreground">No verified vaults available.</p>}
 
       {/* My Positions */}
       {user && (positions.length > 0 || loadingPositions) && (

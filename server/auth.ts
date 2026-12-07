@@ -19,6 +19,7 @@ import {
   recordAttackSignal, setManualAttackMode, attackState, isFallbackAllowed,
 } from "./captchaSettings";
 import { hasAdminRole } from "./roles";
+import { securityEventSummaries } from './securityEventSummaries';
 const pgPool = pool;
 
 // ── WhatsApp OTP store (in-memory, short-lived) ───────────────────────────────
@@ -242,6 +243,7 @@ export async function setupAuth(app: Express): Promise<void> {
     if (!await requireCaptchaAdmin(req, res)) return;
     res.json({
       settings: getCaptchaSettings(),
+      aiSummaries: await securityEventSummaries.snapshot(),
       defaults: getCaptchaSettingsDefaults(),
       attack: attackState(),
       fallbackAllowed: isFallbackAllowed(),
@@ -294,6 +296,14 @@ export async function setupAuth(app: Express): Promise<void> {
     });
   });
 
+
+  app.post('/api/auth/captcha/summaries', requireAuth, async (req: any, res) => {
+    if (!await requireCaptchaAdmin(req, res)) return;
+    const origin = req.get('origin');
+    if (origin && origin !== `${req.protocol}://${req.get('host')}`) return res.status(403).json({ error: 'Same-origin requests required.' });
+    const started = await securityEventSummaries.start(captchaMonitor.recent);
+    res.status(started ? 202 : 200).json(await securityEventSummaries.snapshot());
+  });
 
   // ── Register ───────────────────────────────────────────────────────────────
   app.post("/api/auth/register", authLimiter, async (req, res) => {

@@ -1,5 +1,10 @@
 # Task roadmap
 
+## AI security event explanations
+
+- [ ] Add admin-authenticated AI Gateway summaries of new monitoring events with private fields excluded and duplicate requests prevented.
+- [ ] Show short explanations and unavailable states in the monitoring view; run focused tests.
+
 ## Remove demo and mock data
 
 - [ ] Inventory user-facing sample records, simulated metrics, fake activity, and fallback demo data.

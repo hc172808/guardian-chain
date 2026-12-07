@@ -222,17 +222,6 @@ export const DIFFICULTY_FORMULAS = {
   },
 };
 
-// Generate random hash
-export const generateHash = (): string => {
-  const chars = '0123456789abcdef';
-  return Array.from({ length: 64 }, () => chars[Math.floor(Math.random() * 16)]).join('');
-};
-
-// Generate random address
-export const generateAddress = (): string => {
-  return '0x' + generateHash().slice(0, 40);
-};
-
 // Format large numbers
 export const formatNumber = (num: number): string => {
   if (num >= 1e12) return (num / 1e12).toFixed(2) + 'T';
@@ -252,84 +241,3 @@ export const formatHashRate = (hashRate: number): string => {
   return hashRate.toFixed(2) + ' H/s';
 };
 
-// Generate mock data
-export const generateMockBlocks = (count: number): Block[] => {
-  const blocks: Block[] = [];
-  let previousHash = '0'.repeat(64);
-  
-  for (let i = 0; i < count; i++) {
-    const hash = generateHash();
-    blocks.push({
-      height: i,
-      hash,
-      previousHash,
-      timestamp: Date.now() - (count - i) * 10000,
-      transactions: Array.from({ length: Math.floor(Math.random() * 20) + 1 }, () => ({
-        id: generateHash().slice(0, 16),
-        from: generateAddress(),
-        to: generateAddress(),
-        amount: Math.random() * 1000,
-        fee: Math.random() * 0.01,
-        nonce: Math.floor(Math.random() * 1000),
-        timestamp: Date.now(),
-        status: 'confirmed' as const,
-      })),
-      validator: generateAddress(),
-      validatorStake: Math.random() * 100000 + 10000,
-      miningRewards: Array.from({ length: Math.floor(Math.random() * 5) + 1 }, () => ({
-        minerId: generateAddress(),
-        shares: Math.floor(Math.random() * 100),
-        reward: Math.random() * 10,
-        difficulty: Math.random() * 1000000,
-      })),
-      signature: generateHash(),
-      finalized: i < count - 3,
-    });
-    previousHash = hash;
-  }
-  
-  return blocks;
-};
-
-export const generateMockValidators = (count: number): Validator[] => {
-  return Array.from({ length: count }, () => ({
-    address: generateAddress(),
-    stake: Math.random() * 100000 + 5000,
-    totalBlocks: Math.floor(Math.random() * 1000),
-    uptime: 95 + Math.random() * 5,
-    isActive: Math.random() > 0.1,
-    joinedAt: Date.now() - Math.random() * 86400000 * 365,
-  }));
-};
-
-export const generateMockMiners = (count: number): Miner[] => {
-  return Array.from({ length: count }, () => ({
-    address: generateAddress(),
-    hashRate: Math.random() * 1e9,
-    validShares: Math.floor(Math.random() * 10000),
-    invalidShares: Math.floor(Math.random() * 100),
-    totalRewards: Math.random() * 1000,
-    sessionCap: 100,
-    currentDifficulty: Math.random() * 1e6,
-    lastShareTime: Date.now() - Math.random() * 60000,
-    isBanned: Math.random() < 0.02,
-    antiBot: {
-      humanScore: Math.random() * 100,
-      behaviorScore: Math.random() * 100,
-      timingVariance: Math.random() * 500,
-      proofOfWork: Math.random() > 0.1,
-    },
-  }));
-};
-
-export const generateMockPools = (count: number): MiningPool[] => {
-  const poolNames = ['NeonPool', 'CyberMine', 'QuantumHash', 'ChainForge', 'BitStorm'];
-  return Array.from({ length: count }, (_, i) => ({
-    id: generateHash().slice(0, 8),
-    name: poolNames[i % poolNames.length],
-    totalHashRate: Math.random() * 1e12,
-    miners: Math.floor(Math.random() * 1000) + 10,
-    fee: Math.random() * 2 + 0.5,
-    minPayout: Math.random() * 10 + 1,
-  }));
-};

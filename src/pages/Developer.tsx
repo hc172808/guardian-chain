@@ -192,23 +192,20 @@ const DeveloperPage = () => {
 
   const tryApi = async () => {
     setTryResult('Loading…');
-    await new Promise(r => setTimeout(r, 600));
-    const mock: Record<string, any> = {
-      '/v1/network/stats': { tps: 1250, validators: 87, block_height: 1_234_567, chain_id: 198282 },
-      '/v1/tokens': [{ symbol: 'GYDS', supply: 20_000_000 }, { symbol: 'GYD', supply: 5_000_000 }],
-      '/v1/oracle/prices': {
-        GYDS: null, GYD: null, BTC: null, ETH: null,
-        updated_at: null, source: 'automated-oracle-feeds',
-        feeds: {
-          GYDS: { value: null, status: 'unavailable', source: null, sourceUpdatedAt: null, error: 'No verified live source configured.' },
-          GYD: { value: null, status: 'unavailable', source: null, sourceUpdatedAt: null, error: 'No verified token price source configured.' },
-          BTC: { value: null, status: 'pending', source: 'CoinGecko', sourceUpdatedAt: null, error: null },
-          ETH: { value: null, status: 'pending', source: 'CoinGecko', sourceUpdatedAt: null, error: null },
-        },
-      },
-    };
-    const result = mock[tryEndpoint.path] ?? { status: 'ok', message: 'Endpoint available on mainnet' };
-    setTryResult(JSON.stringify(result, null, 2));
+    if (tryEndpoint.method !== 'GET' || tryEndpoint.path.includes(':')) {
+      setTryResult('This request requires real parameters or a signed payload. No request was submitted.');
+      return;
+    }
+    try {
+      const response = await fetch(tryEndpoint.path, { credentials: 'include' });
+      if (!(response.headers.get('content-type') ?? '').includes('application/json')) {
+        throw new Error(`Endpoint unavailable (HTTP ${response.status})`);
+      }
+      const result = await response.json();
+      setTryResult(JSON.stringify({ httpStatus: response.status, response: result }, null, 2));
+    } catch (error) {
+      setTryResult(error instanceof Error ? error.message : 'Endpoint unavailable');
+    }
   };
 
   return (

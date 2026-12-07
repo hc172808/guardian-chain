@@ -42,22 +42,6 @@ interface TokenData {
   created_at: string;
 }
 
-// Price history based on token creation date
-const generatePriceHistory = (days: number) => {
-  const data = [];
-  let price = 0.00001 + Math.random() * 0.0001;
-  const now = Date.now();
-  for (let i = days; i >= 0; i--) {
-    price *= 1 + (Math.random() - 0.48) * 0.15;
-    price = Math.max(price, 0.000001);
-    data.push({
-      date: new Date(now - i * 86400000).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }),
-      price: parseFloat(price.toFixed(8)),
-    });
-  }
-  return data;
-};
-
 const WatchlistButton = ({ tokenId }: { tokenId: string | undefined }) => {
   const { isWatched, toggle, loading } = useWatchlist(tokenId);
   return (
@@ -82,12 +66,13 @@ const TokenDetail = () => {
   const [tab, setTab] = useState('chart');
   const [renouncing, setRenouncing] = useState<string | null>(null);
 
-  const priceHistory = useMemo(() => generatePriceHistory(30), []);
+  const [priceHistory, setPriceHistory] = useState<{ date: string; price: number }[]>([]);
   const holders: { address: string; balance: number; pct: number }[] = [];
   const txs: { hash: string; type: string; amount: number; value: string; time: string; from: string; to: string }[] = [];
 
   useEffect(() => {
     fetchToken();
+    setPriceHistory([]);
   }, [address]);
 
   const copyAddress = () => {
@@ -142,9 +127,9 @@ const TokenDetail = () => {
   }
 
   const circulatingSupply = token.total_supply - token.burned_supply;
-  const currentPrice = priceHistory[priceHistory.length - 1]?.price || 0;
-  const prevPrice = priceHistory[priceHistory.length - 2]?.price || currentPrice;
-  const priceChange = ((currentPrice - prevPrice) / prevPrice) * 100;
+  const currentPrice = priceHistory[priceHistory.length - 1]?.price;
+  const prevPrice = priceHistory[priceHistory.length - 2]?.price;
+  const priceChange = currentPrice != null && prevPrice ? ((currentPrice - prevPrice) / prevPrice) * 100 : null;
 
   return (
     <div className="min-h-screen bg-background text-foreground">
@@ -199,9 +184,9 @@ const TokenDetail = () => {
                 </div>
               </div>
               <div className="text-right">
-                <div className="text-2xl font-mono font-bold">${currentPrice.toFixed(8)}</div>
+                <div className="text-2xl font-mono font-bold">{currentPrice == null ? 'Price unavailable' : `$${currentPrice.toFixed(8)}`}</div>
                 <span className={cn("text-sm font-medium", priceChange >= 0 ? "text-primary" : "text-destructive")}>
-                  {priceChange >= 0 ? '+' : ''}{priceChange.toFixed(2)}%
+                  {priceChange == null ? '—' : `${priceChange >= 0 ? '+' : ''}${priceChange.toFixed(2)}%`}
                 </span>
               </div>
             </div>
@@ -211,9 +196,9 @@ const TokenDetail = () => {
         {/* Stats Grid */}
         <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
           {[
-            { label: 'Market Cap', value: `$${(circulatingSupply * currentPrice).toLocaleString(undefined, { maximumFractionDigits: 2 })}`, icon: TrendingUp },
+            { label: 'Market Cap', value: currentPrice == null ? 'Unavailable' : `$${(circulatingSupply * currentPrice).toLocaleString(undefined, { maximumFractionDigits: 2 })}`, icon: TrendingUp },
             { label: 'Liquidity', value: `${token.gyds_liquidity.toLocaleString()} GYDS`, icon: Coins },
-            { label: 'Holders', value: holders.length.toString(), icon: Users },
+            { label: 'Holders', value: 'Unavailable', icon: Users },
             { label: 'LP Lock', value: token.lp_lock_type === 'burned' ? 'Burned 🔥' : 'Locked', icon: Lock },
           ].map((stat) => (
             <GlassCard key={stat.label} className="p-4">
@@ -381,26 +366,7 @@ const TokenDetail = () => {
 
           <TabsContent value="chart">
             <GlassCard className="p-4">
-              <div className="h-[300px]">
-                <ResponsiveContainer width="100%" height="100%">
-                  <AreaChart data={priceHistory}>
-                    <defs>
-                      <linearGradient id="priceGrad" x1="0" y1="0" x2="0" y2="1">
-                        <stop offset="5%" stopColor="hsl(var(--primary))" stopOpacity={0.3} />
-                        <stop offset="95%" stopColor="hsl(var(--primary))" stopOpacity={0} />
-                      </linearGradient>
-                    </defs>
-                    <XAxis dataKey="date" tick={{ fontSize: 11 }} stroke="hsl(var(--muted-foreground))" />
-                    <YAxis tick={{ fontSize: 11 }} stroke="hsl(var(--muted-foreground))" tickFormatter={(v) => `$${v}`} />
-                    <Tooltip
-                      contentStyle={{ background: 'hsl(var(--background))', border: '1px solid hsl(var(--border))', borderRadius: 8 }}
-                      labelStyle={{ color: 'hsl(var(--foreground))' }}
-                      formatter={(value: number) => [`$${value.toFixed(8)}`, 'Price']}
-                    />
-                    <Area type="monotone" dataKey="price" stroke="hsl(var(--primary))" fill="url(#priceGrad)" strokeWidth={2} />
-                  </AreaChart>
-                </ResponsiveContainer>
-              </div>
+              <p className="py-12 text-center text-sm text-muted-foreground">No verified price history is available for this token.</p>
             </GlassCard>
           </TabsContent>
 

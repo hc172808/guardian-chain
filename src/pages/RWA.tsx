@@ -313,17 +313,7 @@ const RWAPage = () => {
 
             <GlassCard className="p-5 space-y-3">
               <h2 className="font-semibold flex items-center gap-2"><TrendingUp className="w-4 h-4 text-primary" /> Yield Over Time (12 months)</h2>
-              <div className="flex items-end gap-1 h-24">
-                {['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'].map((m, i) => {
-                  const h = 20 + i * 5 + Math.random() * 20;
-                  return (
-                    <div key={m} className="flex-1 flex flex-col items-center gap-1">
-                      <div className="w-full bg-emerald-500/50 rounded-t" style={{ height: `${Math.min(h, 100)}%`, minHeight: 4 }} title={`${m}: ~$${(h * 20).toFixed(0)}`} />
-                      <span className="text-[9px] text-muted-foreground">{m.slice(0,1)}</span>
-                    </div>
-                  );
-                })}
-              </div>
+              <p className="py-8 text-center text-sm text-muted-foreground">Recorded monthly yield history unavailable.</p>
             </GlassCard>
 
             <GlassCard className="p-5 space-y-3">

@@ -6,6 +6,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Area, AreaChart, CartesianGrid, Legend, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { AlertTriangle, RefreshCw, ShieldAlert } from 'lucide-react';
+import { Switch } from '@/components/ui/switch';
 
 type MonitorEntry = {
   requestId: string;
@@ -17,6 +18,7 @@ type MonitorEntry = {
 };
 
 type MonitorPayload = {
+  aiSummaries?: { busy: boolean; paused: string | null; entries: Array<{ requestId: string; status: 'pending' | 'ready' | 'unavailable'; explanation?: string; reason?: string }> };
   status: 'healthy' | 'degraded';
   startedAt: string;
   counts: Record<string, number>;
@@ -41,6 +43,8 @@ export function CaptchaMonitorDashboard() {
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [selected, setSelected] = useState<MonitorEntry | null>(null);
+  const [aiEnabled, setAiEnabled] = useState(true);
+  const [aiError, setAiError] = useState<string | null>(null);
 
   const load = async () => {
     setLoading(true);
@@ -63,9 +67,22 @@ export function CaptchaMonitorDashboard() {
 
   useEffect(() => {
     load();
-    const timer = setInterval(load, 30_000);
+    const timer = setInterval(load, 5_000);
     return () => clearInterval(timer);
   }, []);
+
+  useEffect(() => {
+    if (!aiEnabled || !data?.recent.length || data.aiSummaries?.paused || data.aiSummaries?.busy) return;
+    const unseen = data.recent.slice(0, 10).some(entry => !data.aiSummaries?.entries.some(summary => summary.requestId === entry.requestId));
+    if (!unseen) return;
+    fetch('/api/auth/captcha/summaries', { method: 'POST', credentials: 'include' })
+      .then(async response => {
+        if (!response.ok) throw new Error('AI explanations are unavailable.');
+        const summaries = await response.json();
+        setData(current => current ? { ...current, aiSummaries: summaries } : current);
+        setAiError(null);
+      }).catch(() => setAiError('AI explanations are unavailable; security monitoring remains active.'));
+  }, [aiEnabled, data?.recent, data?.aiSummaries?.busy]);
 
   const chartData = useMemo(
     () =>
@@ -162,6 +179,11 @@ export function CaptchaMonitorDashboard() {
           )}
 
           <div>
+            <div className="mb-3 flex items-center justify-between gap-3">
+              <label htmlFor="security-ai-summaries" className="text-sm font-medium">AI event explanations</label>
+              <Switch id="security-ai-summaries" checked={aiEnabled} onCheckedChange={setAiEnabled} />
+            </div>
+            {(data?.aiSummaries?.paused || aiError) && <p className="mb-3 text-sm text-muted-foreground">{data?.aiSummaries?.paused ?? aiError}</p>}
             <p className="mb-2 text-sm font-medium">Recent events (click a row for details)</p>
             <div className="max-h-80 overflow-auto rounded-lg border">
               <Table>
@@ -169,6 +191,7 @@ export function CaptchaMonitorDashboard() {
                   <TableRow>
                     <TableHead>Time</TableHead>
                     <TableHead>Event</TableHead>
+                    <TableHead className="min-w-[220px]">AI explanation</TableHead>
                     <TableHead>IP</TableHead>
                     <TableHead>Request ID</TableHead>
                     <TableHead>Challenge ID</TableHead>
@@ -181,6 +204,14 @@ export function CaptchaMonitorDashboard() {
                         {new Date(entry.at).toLocaleTimeString()}
                       </TableCell>
                       <TableCell className="text-xs">{entry.event}</TableCell>
+                      <TableCell className="max-w-sm whitespace-normal text-xs">
+                        {(() => {
+                          const summary = data?.aiSummaries?.entries.find(item => item.requestId === entry.requestId);
+                          return summary?.status === 'ready' ? summary.explanation
+                            : summary?.status === 'pending' ? 'Explaining…'
+                            : summary?.reason ?? (aiEnabled ? 'Awaiting explanation' : 'AI paused');
+                        })()}
+                      </TableCell>
                       <TableCell className="text-xs">{entry.ip}</TableCell>
                       <TableCell className="font-mono text-xs">{entry.requestId}</TableCell>
                       <TableCell className="max-w-[220px] truncate font-mono text-xs">
@@ -190,7 +221,7 @@ export function CaptchaMonitorDashboard() {
                   ))}
                   {(data?.recent?.length ?? 0) === 0 && (
                     <TableRow>
-                      <TableCell colSpan={5} className="text-center text-sm text-muted-foreground">
+                      <TableCell colSpan={6} className="text-center text-sm text-muted-foreground">
                         No captcha events recorded.
                       </TableCell>
                     </TableRow>

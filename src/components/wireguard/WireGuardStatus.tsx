@@ -56,45 +56,20 @@ export const WireGuardStatus = ({ onConnected }: WireGuardStatusProps) => {
       setNodeType(best.nodeType ?? best.node_type ?? 'litenode');
       setPublicKey(best.wireguardPublicKey ?? best.wireguard_public_key ?? null);
 
-      if (approved_) initiateConnection();
+      const rawProgress = Number(best.syncProgress ?? best.sync_progress);
+      setSyncProgress(Number.isFinite(rawProgress) ? Math.min(100, Math.max(0, rawProgress)) : 0);
+      const online = Boolean(best.isOnline ?? best.is_online);
+      const handshake = Date.parse(best.lastHandshake ?? best.last_handshake ?? '');
+      const freshHandshake = Number.isFinite(handshake) && Date.now() - handshake >= 0 && Date.now() - handshake < 180_000;
+      setConnectionState(approved_ && online && freshHandshake ? 'connected' : 'disconnected');
     } catch {
       // network error — leave hasNode false
     }
   };
 
-  const initiateConnection = () => {
-    setConnectionState('connecting');
-    setSyncProgress(0);
-
-    const interval = setInterval(() => {
-      setSyncProgress(prev => {
-        const next = Math.min(100, prev + Math.random() * 15);
-        if (next >= 100) {
-          clearInterval(interval);
-          setConnectionState('connected');
-          // Fire-and-forget heartbeat update
-          fetch('/api/nodes', { credentials: 'include' })
-            .then(r => r.json())
-            .then((nodes: any[]) => {
-              if (!Array.isArray(nodes) || !nodes.length) return;
-              const best = nodes.find(n => n.isApproved || n.is_approved) ?? nodes[0];
-              if (best?.id) {
-                fetch(`/api/nodes/${best.id}/heartbeat`, {
-                  method: 'POST',
-                  credentials: 'include',
-                  headers: { 'Content-Type': 'application/json' },
-                  body: JSON.stringify({ syncProgress: 100 }),
-                }).catch(() => {});
-              }
-            }).catch(() => {});
-        }
-        return next;
-      });
-    }, 300);
-  };
-
   const handleRetryConnection = () => {
-    if (nodeApproved) initiateConnection();
+    setConnectionState('connecting');
+    void checkNodeStatus().finally(() => setConnectionState(current => current === 'connecting' ? 'disconnected' : current));
   };
 
   if (!user) {
@@ -123,7 +98,7 @@ export const WireGuardStatus = ({ onConnected }: WireGuardStatusProps) => {
           <div className="flex-1">
             <p className="font-medium">No Node Registered</p>
             <p className="text-sm text-muted-foreground">
-              Start a test node from Admin → Test Nodes, or install a node from the Download page.
+              Install and register a node from the Download page.
             </p>
           </div>
           <Button variant="outline" size="sm" onClick={checkNodeStatus} className="gap-2">
