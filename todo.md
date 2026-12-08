@@ -273,3 +273,12 @@ cat drizzle/migrations/XXXX_my_migration.sql | psql "$DATABASE_URL"
 - [x] Fix PostgreSQL client-only helper ordering and hide connection credentials during its read-only check.
 - [x] Preserve existing firewall rules and allow the current SSH connection's port instead of resetting UFW.
 - [ ] Run isolated execution regressions and the existing shell-script suite; installation on the target server is not performed here.
+
+---
+
+## 2026-12-08 — Database review and remote RPC check
+
+- [x] Replaced the saved `DATABASE_URL` through the secure secret form and aligned the local `DB_NAME` override with the database named by the new connection.
+- [x] Connected read-only and scanned public table text/JSON fields for whole-word `demo`, `mock`, `sample`, and `test` markers. Found zero candidates and deleted no records.
+- [x] Tested `https://rpc.netlifegy.com` with JSON-RPC `eth_chainId` and `net_version`, plus `/`, `/health`, and `/api/health`. Every request returned Cloudflare 502, so the remote origin node could not be verified.
+- [ ] Re-test the RPC after the remote origin service and reverse proxy are reachable; the app HTTP health check was not available locally on port 5001.

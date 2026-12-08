@@ -13,6 +13,11 @@
 - [ ] Run focused regression checks and verify the main screens render without demo content.
 - [ ] Record the completed cleanup in todo.md.
 
+## Database connection and RPC verification
+
+- [x] Update the saved database connection securely; review marked demo records read-only before any deletion. Connected to `postgres`, found zero marked candidates, and deleted nothing.
+- [x] Test the remote RPC endpoint and record the result without changing live records. HTTPS and health paths return Cloudflare 502; origin-node availability remains with the remote server.
+
 ## Installer debugging
 
 - [ ] Audit and verify locally bundled node sources against `nodes-requirements.md`; establish real chain compatibility before production use.
