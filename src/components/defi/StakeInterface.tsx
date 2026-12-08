@@ -30,7 +30,7 @@ const FALLBACK_STATS: StakingStats = {
   totalStakedUsd: 0,
   stakers: 0,
   stakes24h: 0,
-  apr: 12,
+  apr: 0,
   exchangeRate: 1.0,
   buybacks24h: 0,
   updatedAt: new Date().toISOString(),

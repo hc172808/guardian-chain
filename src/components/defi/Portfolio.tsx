@@ -282,10 +282,8 @@ const OverlayPanel = ({ type, position, onBack }: { type: OverlayType, position:
     };
     
     const poolShare = position.tvl ? ((position.balance / position.tvl) * 100).toFixed(2) + '%' : '< 0.01%';
-    const priceRatio = 1.05; // Dummy ratio for IL calc
-    const estIL = Math.abs(2 * Math.sqrt(priceRatio) / (1 + priceRatio) - 1) * position.balance;
-    const feesEarned = position.pendingYield * 0.3;
-    const netPnl = position.pendingYield - estIL;
+    // Impermanent loss needs the recorded entry price, which positions do not report yet.
+    const netPnl = position.pendingYield;
 
     return (
       <div className="space-y-6">
@@ -301,7 +299,7 @@ const OverlayPanel = ({ type, position, onBack }: { type: OverlayType, position:
           </GlassCard>
           <GlassCard className="p-4 space-y-1">
             <div className="flex items-center gap-2 text-muted-foreground text-xs text-amber-400"><TrendingUp className="h-3 w-3" /> EST. IL</div>
-            <div className="text-lg font-bold font-mono text-amber-400">-${estIL.toFixed(2)}</div>
+            <div className="text-lg font-bold font-mono text-muted-foreground">Not reported</div>
           </GlassCard>
           <GlassCard className="p-4 space-y-1">
             <div className="flex items-center gap-2 text-muted-foreground text-xs text-primary"><TrendingUp className="h-3 w-3" /> NET P&L</div>
@@ -312,12 +310,12 @@ const OverlayPanel = ({ type, position, onBack }: { type: OverlayType, position:
           <h3 className="text-sm font-semibold mb-4 uppercase tracking-wider text-muted-foreground">Earnings Breakdown</h3>
           <div className="space-y-4">
             <div className="flex justify-between items-center pb-2 border-b border-border/20">
-              <span className="text-muted-foreground">Fees Earned (30%)</span>
-              <span className="font-mono">Est. ${feesEarned.toFixed(2)}</span>
+              <span className="text-muted-foreground">Fees Earned</span>
+              <span className="font-mono text-muted-foreground">Not reported</span>
             </div>
             <div className="flex justify-between items-center pb-2 border-b border-border/20">
               <span className="text-muted-foreground">Incentive Rewards</span>
-              <span className="font-mono">${(position.pendingYield - feesEarned).toFixed(2)}</span>
+              <span className="font-mono">${position.pendingYield.toFixed(2)}</span>
             </div>
             <div className="flex justify-between items-center font-bold pt-2">
               <span>Total Pending Yield</span>
