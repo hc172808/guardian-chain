@@ -210,7 +210,7 @@ export const LPFarmingDashboard = () => {
       </div>
 
       {/* Farm cards */}
-      {fetchingFarms && farms === FALLBACK_FARMS ? (
+      {fetchingFarms && farms.length === 0 ? (
         <div className="space-y-3">
           {[1, 2, 3].map(i => (
             <GlassCard key={i} className="p-4 animate-pulse">
