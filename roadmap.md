@@ -2,9 +2,15 @@
 
 ## Sign-in and account creation
 
-- [ ] Restore the local account API and reproduce sign-in and registration failures.
-- [ ] Fix profile creation during registration without weakening account security.
+- [x] Restore the local account API and reproduce sign-in and registration failures.
+- [ ] Fix profile creation during registration without weakening account security; use the new dedicated `gydschain` database and leave the shared database unchanged.
 - [ ] Fix the post-login redirect/session handling and verify both flows end to end in a browser.
+- [ ] Founder/admin password bootstrap remains unchanged until the user chooses new passwords meeting the 16-character minimum.
+
+## Installer credential generation
+
+- [ ] Make install.sh options 3 and 4 automatically generate required credentials without interactive prompts.
+- [ ] Save credentials in a private, reusable file with restricted permissions and clear output; add isolated installer tests.
 
 ## AI security event explanations
 

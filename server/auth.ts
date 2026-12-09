@@ -341,13 +341,13 @@ export async function setupAuth(app: Express): Promise<void> {
 
       // Generate email verification token (stored; actual email delivery requires SMTP configuration)
       if (email) {
-        const token = require('crypto').randomBytes(32).toString('hex');
+        const token = crypto.randomBytes(32).toString('hex');
         await pgPool.query(
           `INSERT INTO email_verification_tokens (user_id, token) VALUES ($1, $2)`,
           [user.id, token]
         ).catch(() => {});
         sendEmailVerification(email, token).catch(() => {});
-        console.log(`[email-verify] Token for ${email}: ${token}`);
+        console.log('[email-verify] Verification email queued');
       }
 
       await new Promise<void>((resolve, reject) =>
@@ -380,14 +380,14 @@ export async function setupAuth(app: Express): Promise<void> {
     try {
       const user = req.user as any;
       if (!user.email) return res.status(400).json({ error: "No email on account" });
-      const token = require('crypto').randomBytes(32).toString('hex');
+      const token = crypto.randomBytes(32).toString('hex');
       await pgPool.query(
         `INSERT INTO email_verification_tokens (user_id, token) VALUES ($1, $2)
          ON CONFLICT DO NOTHING`,
         [user.id, token]
       ).catch(() => {});
       sendEmailVerification(user.email, token).catch(() => {});
-      console.log(`[email-verify] Resend token for ${user.email}: ${token}`);
+      console.log('[email-verify] Replacement verification email queued');
       res.json({ ok: true, message: "Verification email sent" });
     } catch (e: any) { res.status(500).json({ error: e.message }); }
   });
