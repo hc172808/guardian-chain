@@ -1,5 +1,11 @@
 # Task roadmap
 
+## Sign-in and account creation
+
+- [ ] Restore the local account API and reproduce sign-in and registration failures.
+- [ ] Fix profile creation during registration without weakening account security.
+- [ ] Fix the post-login redirect/session handling and verify both flows end to end in a browser.
+
 ## AI security event explanations
 
 - [ ] Add admin-authenticated AI Gateway summaries of new monitoring events with private fields excluded and duplicate requests prevented.
