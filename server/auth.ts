@@ -1115,6 +1115,8 @@ export async function setupAuth(app: Express): Promise<void> {
   // ── Current user ───────────────────────────────────────────────────────────
   app.get("/api/auth/user", (req, res) => {
     if (!req.isAuthenticated()) return res.json(null);
-    res.json(req.user);
+    // Never send password hashes, 2FA secrets or login nonces to the browser.
+    const { passwordHash: _ph, totpSecret: _ts, authNonce: _an, ...safeUser } = req.user as Record<string, unknown>;
+    res.json(safeUser);
   });
 }
