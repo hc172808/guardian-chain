@@ -231,6 +231,18 @@ REQ_SCRIPT=$(find_script "requirements.sh" || true)
 # Do not print the failing command: it could contain credentials.
 trap 'status=$?; err "Installation failed during $MODE (line $LINENO, exit $status). Review the preceding error; installation is incomplete."; exit "$status"' ERR
 
+# Options 3 (node types) and 4 (everything) generate credentials automatically.
+case "$MODE" in
+  all|fullnode|litenode|validator|rpc|bootnode|genesis)
+    CRED_SCRIPT=$(require_script "install-credentials.sh")
+    # shellcheck source=/dev/null
+    source "$CRED_SCRIPT"
+    gyds_load_or_create_credentials "$MODE"
+    [[ "$MODE" == "all" ]] && NONINTERACTIVE=1
+    log "Credentials saved to $GYDS_CREDENTIALS_FILE (private, owner-only)"
+    ;;
+esac
+
 # ─── Execute chosen mode ──────────────────────────────────────────────────────
 case "$MODE" in
 
@@ -356,4 +368,9 @@ if [[ "$MODE" == "requirements" ]]; then
   echo "  sudo bash \"$SCRIPT_DIR/install.sh\" --dashboard"
 else
   log "Installation complete — $(date '+%Y-%m-%d %H:%M:%S')"
+fi
+if [[ -n "${GYDS_CREDENTIALS_FILE:-}" && -f "$GYDS_CREDENTIALS_FILE" ]]; then
+  gyds_record_node_keys
+  info "Your login details and passwords are in: $GYDS_CREDENTIALS_FILE"
+  info "View them with: sudo cat $GYDS_CREDENTIALS_FILE"
 fi
