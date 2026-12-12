@@ -20,6 +20,7 @@ import {
 } from "./captchaSettings";
 import { hasAdminRole } from "./roles";
 import { securityEventSummaries } from './securityEventSummaries';
+import { toSafeAuthUser } from "./authUser";
 const pgPool = pool;
 
 // ── WhatsApp OTP store (in-memory, short-lived) ───────────────────────────────
@@ -1116,7 +1117,6 @@ export async function setupAuth(app: Express): Promise<void> {
   app.get("/api/auth/user", (req, res) => {
     if (!req.isAuthenticated()) return res.json(null);
     // Never send password hashes, 2FA secrets or login nonces to the browser.
-    const { passwordHash: _ph, totpSecret: _ts, authNonce: _an, ...safeUser } = req.user as Record<string, unknown>;
-    res.json(safeUser);
+    res.json(toSafeAuthUser(req.user as Record<string, unknown>));
   });
 }

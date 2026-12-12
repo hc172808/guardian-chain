@@ -5,7 +5,9 @@
 - [x] Restore the local account API and reproduce sign-in and registration failures.
 - [x] Fix profile creation during registration without weakening account security; use the new dedicated `gydschain` database and leave the shared database unchanged.
 - [x] Fix the post-login redirect/session handling and verify both flows end to end in a browser.
-- [ ] Founder/admin password bootstrap remains unchanged until the user chooses new passwords meeting the 16-character minimum.
+- [x] Bootstrap founder/admin with the user's distinct secure-form passwords; verify both admin dashboards and sessions after reload.
+- [x] Keep password hashes, two-step secrets, and login nonces out of the account response; add focused regression tests.
+- [x] Review and remove only the four temporary `e2e_` accounts and their linked test records; preserve real accounts and data.
 
 ## Installer credential generation
 
