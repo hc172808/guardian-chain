@@ -204,6 +204,44 @@ run_script() {
   bash "$path" "$@"
 }
 
+prompt_all_configuration() {
+  [[ "$MODE" == "all" && "$NONINTERACTIVE" != "1" && -t 0 ]] || return 0
+  step "Network settings required for all node roles"
+  if [[ "${CHAIN_ID:-198282}" == "198282" && -z "${GYDS_GENESIS_HASH:-}" ]]; then
+    read -rp "Verified mainnet genesis hash (0x + 64 hex characters): " GYDS_GENESIS_HASH
+  fi
+  if [[ -z "${GYDS_BOOTSTRAP_NODES:-}" ]]; then
+    read -rp "Trusted bootstrap peer(s), comma-separated: " GYDS_BOOTSTRAP_NODES
+  fi
+  if [[ -z "${GYDS_ALLOWED_NODES:-}" ]]; then
+    read -rp "Approved lite-node peer ID(s), comma-separated: " GYDS_ALLOWED_NODES
+  fi
+}
+
+validate_all_configuration() {
+  [[ "$MODE" == "all" ]] || return 0
+  local missing=()
+  if [[ "${CHAIN_ID:-198282}" == "198282" ]]; then
+    if [[ -z "${GYDS_GENESIS_HASH:-}" ]]; then
+      missing+=("GYDS_GENESIS_HASH — the verified hash from a trusted production node")
+    elif [[ ! "${GYDS_GENESIS_HASH}" =~ ^0x[[:xdigit:]]{64}$ || "${GYDS_GENESIS_HASH,,}" =~ ^0x0{64}$ ]]; then
+      err "GYDS_GENESIS_HASH must be a non-zero 0x-prefixed 32-byte hash."
+      err "No packages or services were changed. Correct the value and rerun option 4."
+      return 1
+    fi
+  fi
+  [[ -n "${GYDS_BOOTSTRAP_NODES:-}" ]] || missing+=("GYDS_BOOTSTRAP_NODES — trusted bootstrap peer(s) for the lite node")
+  [[ -n "${GYDS_ALLOWED_NODES:-}" ]] || missing+=("GYDS_ALLOWED_NODES — approved peer ID(s) for the lite node")
+  if (( ${#missing[@]} > 0 )); then
+    err "Option 4 requires these network settings before installation:"
+    printf '  - %s\n' "${missing[@]}" >&2
+    err "Set them in your protected environment or enter them at the prompts, then rerun option 4."
+    err "No packages or services were changed."
+    return 1
+  fi
+  export CHAIN_ID GYDS_GENESIS_HASH GYDS_BOOTSTRAP_NODES GYDS_ALLOWED_NODES
+}
+
 # Validate every dependency before installing packages or changing services.
 case "$MODE" in
   requirements) require_script "requirements.sh" >/dev/null ;;
@@ -227,6 +265,8 @@ case "$MODE" in
   redeploy)
     require_script "gyds-update.sh" >/dev/null ;;
 esac
+prompt_all_configuration
+validate_all_configuration
 REQ_SCRIPT=$(find_script "requirements.sh" || true)
 # Do not print the failing command: it could contain credentials.
 trap 'status=$?; err "Installation failed during $MODE (line $LINENO, exit $status). Review the preceding error; installation is incomplete."; exit "$status"' ERR

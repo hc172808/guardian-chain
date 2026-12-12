@@ -42,6 +42,16 @@ class InstallerTests(unittest.TestCase):
             f'exit {status}\n'
         )
 
+    def stub_credentials(self):
+        (self.root / "public/scripts/install-credentials.sh").write_text(
+            'gyds_load_or_create_credentials() {\n'
+            '  printf "install-credentials.sh|%s|%s\\n" "${NONINTERACTIVE:-unset}" "$1" >> "$EVENTS"\n'
+            '  GYDS_CREDENTIALS_FILE="${GYDS_CREDENTIALS_FILE:-${EVENTS}.credentials}"\n'
+            '  printf "fixture-only\\n" > "$GYDS_CREDENTIALS_FILE"\n'
+            '}\n'
+            'gyds_record_node_keys() { :; }\n'
+        )
+
     def run_install(self, *args, env=None):
         return subprocess.run(
             [shutil.which("bash"), str(self.root / "install.sh"), *args],
@@ -118,10 +128,11 @@ class InstallerTests(unittest.TestCase):
     def test_node_receives_unattended_setting(self):
         self.stub("requirements.sh")
         self.stub("install-fullnode.sh")
+        self.stub_credentials()
         result = self.run_install("--fullnode", "--noninteractive", env={"NONINTERACTIVE": "0"})
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.events.read_text().splitlines(), [
-            "requirements.sh|1|--no-docker", "install-fullnode.sh|1|"
+            "install-credentials.sh|1|fullnode", "requirements.sh|1|--no-docker", "install-fullnode.sh|1|"
         ])
 
     def test_all_preflight_before_any_child(self):
@@ -131,6 +142,40 @@ class InstallerTests(unittest.TestCase):
         result = self.run_install("--all")
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("install-all-nodes.sh", result.stderr)
+        self.assert_no_children()
+
+    def test_all_runs_credentials_dashboard_and_nodes_in_order(self):
+        for script in ("requirements.sh", "deploy-dashboard.sh", "env-file.sh", "install-all-nodes.sh"):
+            self.stub(script)
+        self.stub_credentials()
+        result = self.run_install("--all", env={
+            "GYDS_GENESIS_HASH": "0x" + "1" * 64,
+            "GYDS_BOOTSTRAP_NODES": "enode://node@203.0.113.10:30303",
+            "GYDS_ALLOWED_NODES": "approved-node-id",
+        })
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.events.read_text().splitlines(), [
+            "install-credentials.sh|1|all",
+            "requirements.sh|1|",
+            "deploy-dashboard.sh|1|",
+            "install-all-nodes.sh|1|--all",
+        ])
+
+    def test_all_missing_network_settings_fail_before_any_changes(self):
+        for script in ("requirements.sh", "deploy-dashboard.sh", "env-file.sh", "install-all-nodes.sh"):
+            self.stub(script)
+        self.stub_credentials()
+        result = self.run_install("--all", env={
+            "GYDS_GENESIS_HASH": "",
+            "GYDS_BOOTSTRAP_NODES": "",
+            "GYDS_ALLOWED_NODES": "",
+        })
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Option 4 requires", result.stderr)
+        self.assertIn("GYDS_GENESIS_HASH", result.stderr)
+        self.assertIn("GYDS_BOOTSTRAP_NODES", result.stderr)
+        self.assertIn("GYDS_ALLOWED_NODES", result.stderr)
+        self.assertIn("No packages or services were changed", result.stderr)
         self.assert_no_children()
 
     def test_child_failure_stops_success_notice(self):
