@@ -59,6 +59,34 @@ trusted by the server. Set `DB_SSL=false` only for a trusted local database
 that does not use TLS. The application also honors `sslmode=disable` in the
 connection URL.
 
+## Create an isolated staging database
+
+For a staging login test, run `public/scripts/bootstrap-staging-db.py` on the VPS
+that owns the production PostgreSQL connection. It reads `DATABASE_URL` from the
+process environment or parses it from `APP_DIR/.env` (default
+`/var/www/gydschain/.env`). It verifies that the source has `public.users`, then
+creates a new `gydschain_staging` database on the same PostgreSQL server and
+copies the schema only. It never drops or overwrites an existing database and
+never copies production user rows,
+sessions, or tokens. Run it with an explicit target-name confirmation:
+
+```bash
+python3 public/scripts/bootstrap-staging-db.py \
+  --app-dir /var/www/gydschain \
+  --staging-db gydschain_staging \
+  --confirm gydschain_staging
+```
+
+Use a separate staging app directory/process and point its server-side
+`DATABASE_URL` at the staging database. Create a disposable test account through
+the app's normal registration flow; do not reuse production credentials.
+
+The PostgreSQL role in `DATABASE_URL` must be able to read the source schema,
+create a database, and create the restored schema objects. Install the PostgreSQL
+client utilities (`psql`, `pg_dump`, `pg_restore`) and Python 3 on the VPS first.
+The bootstrap requires an explicit confirmation matching the target database
+name. It does not alter the production `.env` or configure the staging process.
+
 ## Verify the connection
 
 Run this on the application server, where `DATABASE_URL` is set:
