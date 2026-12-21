@@ -13,7 +13,9 @@
 #    --fullnode       Install founder full node + RPC  (ports 8546, 30303)
 #    --litenode       Install lite node               (port 3030 API)
 #    --rpc            Install dedicated RPC node      (port 8546)
-#    --all            Install bootnode + fullnode + litenode
+#    --all            Install the standard bundle: bootnode + fullnode + litenode
+#                     Excludes the dedicated RPC, validator, and genesis roles.
+#                     Bootnode requires bundled source; lite node requires trusted peers.
 #
 #  Port-conflict awareness: each subsequent node auto-shifts ports if needed.
 #═══════════════════════════════════════════════════════════════════════════════
@@ -58,7 +60,7 @@ source "$SCRIPT_DIR/node-network.sh"
 node_network_resolve_p2p_host || { echo "Could not determine a reachable P2P address." >&2; exit 1; }
 
 # Validate every selected child's dependencies before fetching or installing.
-for dependency in node-profile.sh; do
+for dependency in node-profile.sh node-source-preflight.sh; do
   [[ -f "$SCRIPT_DIR/$dependency" ]] || { echo "Missing $dependency" >&2; exit 1; }
 done
 for role in bootnode fullnode rpc litenode; do
@@ -89,6 +91,18 @@ if ! $INSTALL_BOOTNODE && ! $INSTALL_FULLNODE && ! $INSTALL_LITENODE && ! $INSTA
   printf 'Skipped: %s\n' "${SKIPPED_NODES[@]}"
   exit 1
 fi
+
+for role in bootnode fullnode rpcnode litenode; do
+  case "$role" in
+    bootnode) selected=$INSTALL_BOOTNODE ;;
+    fullnode) selected=$INSTALL_FULLNODE ;;
+    rpcnode) selected=$INSTALL_RPC ;;
+    litenode) selected=$INSTALL_LITENODE ;;
+  esac
+  if $selected; then
+    bash "$SCRIPT_DIR/node-source-preflight.sh" "$PROJECT_ROOT" "$role"
+  fi
+done
 
 GREEN='\033[0;32m'; CYAN='\033[0;36m'; NC='\033[0m'
 echo -e "${CYAN}"

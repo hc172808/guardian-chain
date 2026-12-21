@@ -5,23 +5,25 @@ import express from "express";
 import path from "path";
 import { fileURLToPath } from "url";
 
-// ── Load .env into process.env at boot ────────────────────────────────────────
-// Admin → Server Config writes here, but nothing previously loaded this file
-// back into process.env on startup — so every saved value (RPC URLs,
-// treasury key, SMTP creds, etc.) was silently lost on the next restart.
-// Only fills in keys that aren't already set (Replit-managed secrets/env
-// vars still take priority over the file).
+// ── Load the selected env file into process.env at boot ───────────────────────
+// Admin → Server Config writes here. APP_ENV_FILE lets a separate staging
+// process use its own config; the default .env behavior preserves injected env.
 (function loadDotEnv() {
-  const envPath = path.resolve(".env");
-  if (!fs.existsSync(envPath)) return;
-  for (const line of fs.readFileSync(envPath, "utf8").split("\n")) {
-    const trimmed = line.trim();
-    if (!trimmed || trimmed.startsWith("#")) continue;
-    const eqIdx = trimmed.indexOf("=");
-    if (eqIdx === -1) continue;
-    const key = trimmed.slice(0, eqIdx).trim();
-    const val = trimmed.slice(eqIdx + 1).trim();
-    if (key && process.env[key] === undefined) process.env[key] = val;
+  const selectedEnvFile = process.env.APP_ENV_FILE?.trim();
+  const envPath = path.resolve(selectedEnvFile || ".env");
+  if (fs.existsSync(envPath)) {
+    for (const line of fs.readFileSync(envPath, "utf8").split("\n")) {
+      const trimmed = line.trim();
+      if (!trimmed || trimmed.startsWith("#")) continue;
+      const eqIdx = trimmed.indexOf("=");
+      if (eqIdx === -1) continue;
+      const key = trimmed.slice(0, eqIdx).trim();
+      const val = trimmed.slice(eqIdx + 1).trim();
+      if (key && (selectedEnvFile || process.env[key] === undefined)) process.env[key] = val;
+    }
+  }
+  if (process.env.APP_ENV?.trim().toLowerCase() === "staging") {
+    delete process.env.DATABASE_URL;
   }
 })();
 import rateLimit from "express-rate-limit";
@@ -296,7 +298,8 @@ async function runDbPruner() {
     ];
     for (const q of pruneQueries) {
       const r = await pgPool.query(q, q.includes('$1') ? [cutoff] : []).catch(() => ({ rowCount: 0 }));
-      if (r.rowCount > 0) console.log(`[pruner] ${q.split(' ').slice(0, 3).join(' ')}: removed ${r.rowCount} rows`);
+      const removedRows = r.rowCount ?? 0;
+      if (removedRows > 0) console.log(`[pruner] ${q.split(' ').slice(0, 3).join(' ')}: removed ${removedRows} rows`);
     }
     console.log(`[pruner] Daily pruner complete (90-day retention)`);
   } catch (e: any) { console.warn("[pruner] error:", e.message); }

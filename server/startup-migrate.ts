@@ -826,7 +826,7 @@ export async function startupMigrate(pool: Pool): Promise<void> {
       ADD COLUMN IF NOT EXISTS peg_value NUMERIC DEFAULT 1.00,
       ADD COLUMN IF NOT EXISTS basket_weights JSONB DEFAULT '[]'::jsonb,
       ADD COLUMN IF NOT EXISTS liquidation_threshold NUMERIC DEFAULT 120,
-      ADD COLUMN IF NOT EXISTS reserve_assets JSONB DEFAULT '[\"GYD\", \"GYDS\"]'::jsonb,
+      ADD COLUMN IF NOT EXISTS reserve_assets JSONB DEFAULT '["GYD", "GYDS"]'::jsonb,
       ADD COLUMN IF NOT EXISTS stability_fee NUMERIC DEFAULT 2.50,
       ADD COLUMN IF NOT EXISTS minting_fee NUMERIC DEFAULT 0.50,
       ADD COLUMN IF NOT EXISTS burn_fee NUMERIC DEFAULT 0.10,

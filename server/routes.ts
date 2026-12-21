@@ -923,7 +923,7 @@ export function registerRoutes(expressApp: Express) {
     if (parsed.username || parsed.password || parsed.search || parsed.hash || (parsed.pathname && parsed.pathname !== '/')) {
       return res.status(400).json({ ok: false, error: 'Enter only the node host and port, for example http://203.0.113.10:8545.' });
     }
-    let host = normalizeNodeHost(parsed.hostname);
+    const host = normalizeNodeHost(parsed.hostname);
     const port = parsed.port ? parseInt(parsed.port, 10) : 8545;
     if (!Number.isInteger(port) || port < 1 || port > 65535) {
       return res.status(400).json({ ok: false, error: 'RPC port must be between 1 and 65535.' });
@@ -6136,7 +6136,7 @@ export function registerRoutes(expressApp: Express) {
       if (alerts.length > 0) {
         const discordMod = await import('./discord').catch(() => null);
         if (discordMod?.discordAlert) {
-          for (const msg of alerts) discordMod.discordAlert(msg).catch(() => {});
+          for (const msg of alerts) discordMod.discordAlert('Monitoring Alert', msg).catch(() => {});
         }
         pgPool?.query(
           `INSERT INTO user_notifications (user_id, title, body, type)
@@ -7416,7 +7416,7 @@ export function registerRoutes(expressApp: Express) {
   // ─── Setup Wizard ────────────────────────────────────────────────────────────
 
   function readEnvFile(): Record<string, string> {
-    const envPath = path.resolve('.env');
+    const envPath = path.resolve(process.env.APP_ENV_FILE?.trim() || '.env');
     if (!fs.existsSync(envPath)) return {};
     const lines = fs.readFileSync(envPath, 'utf8').split('\n');
     const result: Record<string, string> = {};
@@ -7433,7 +7433,7 @@ export function registerRoutes(expressApp: Express) {
   }
 
   function writeEnvFile(values: Record<string, string>): void {
-    const envPath = path.resolve('.env');
+    const envPath = path.resolve(process.env.APP_ENV_FILE?.trim() || '.env');
     const existing = readEnvFile();
     const merged = { ...existing, ...values };
     const lines = Object.entries(merged).map(([k, v]) => `${k}=${v}`);
@@ -7442,7 +7442,7 @@ export function registerRoutes(expressApp: Express) {
   }
 
   const SETUP_READABLE_KEYS = [
-    'APP_URL', 'DOMAIN', 'SUBDOMAIN', 'PORT', 'NODE_ENV',
+    'APP_URL', 'DOMAIN', 'SUBDOMAIN', 'PORT', 'NODE_ENV', 'APP_ENV',
     'SMTP_HOST', 'SMTP_PORT', 'SMTP_USER', 'SMTP_FROM',
     'TELEGRAM_CHAT_ID',
     'SETUP_COMPLETE',
@@ -7455,20 +7455,22 @@ export function registerRoutes(expressApp: Express) {
   app.get('/api/setup/status', requireAdmin, (_req, res) => {
     try {
       const env = readEnvFile();
+      const isStaging = process.env.APP_ENV?.trim().toLowerCase() === 'staging';
+      const databaseKey = isStaging ? 'STAGING_DATABASE_URL' : 'DATABASE_URL';
       const values: Record<string, string> = {};
       for (const k of SETUP_READABLE_KEYS) {
         values[k] = process.env[k] ?? env[k] ?? '';
       }
       for (const k of SETUP_SECRET_KEYS) {
-        const v = process.env[k] ?? env[k] ?? '';
+        const actualKey = k === 'DATABASE_URL' ? databaseKey : k;
+        const v = process.env[actualKey] ?? env[actualKey] ?? '';
         values[k] = v ? '••••••••' : '';
       }
-      // Always expose DATABASE_URL masked but let frontend know it's set
       res.json({
         setupComplete: (process.env.SETUP_COMPLETE ?? env['SETUP_COMPLETE']) === 'true',
         values,
         keysSet: {
-          DATABASE_URL: !!(process.env.DATABASE_URL ?? env['DATABASE_URL']),
+          DATABASE_URL: !!(process.env[databaseKey] ?? env[databaseKey]),
           SESSION_SECRET: !!(process.env.SESSION_SECRET ?? env['SESSION_SECRET']),
           SMTP_PASS: !!(process.env.SMTP_PASS ?? env['SMTP_PASS']),
           TELEGRAM_BOT_TOKEN: !!(process.env.TELEGRAM_BOT_TOKEN ?? env['TELEGRAM_BOT_TOKEN']),
@@ -7504,11 +7506,15 @@ export function registerRoutes(expressApp: Express) {
         'SETUP_COMPLETE',
       ]);
       const toSave: Record<string, string> = {};
+      const isStaging = process.env.APP_ENV?.trim().toLowerCase() === 'staging';
       for (const [k, v] of Object.entries(req.body as Record<string, string>)) {
         if (!allowed.has(k)) continue;
-        // Skip masked placeholder values — don't overwrite existing secrets
+        // Skip masked placeholder values — don't overwrite existing secrets.
+        // The setup wizard keeps its generic field name while staging persists
+        // the value only under the staging-specific key.
         if (typeof v === 'string' && v.trim() && !v.startsWith('••')) {
-          toSave[k] = v.trim();
+          const targetKey = k === 'DATABASE_URL' && isStaging ? 'STAGING_DATABASE_URL' : k;
+          toSave[targetKey] = v.trim();
         }
       }
       toSave['SETUP_COMPLETE'] = 'true';
@@ -7835,12 +7841,15 @@ export function registerRoutes(expressApp: Express) {
       fs.writeFileSync(configPath, gydsLines.join('\n') + '\n', 'utf8');
       fs.chmodSync(configPath, 0o600);
 
-      // Try PM2 restart
+      // Restart only this environment's process; staging must never restart production.
       let restarted = false;
       try {
         const { exec } = await import('child_process');
+        const pm2AppName = process.env.APP_ENV?.trim().toLowerCase() === 'staging'
+          ? 'gydschain-staging'
+          : 'gydschain-api';
         await new Promise<void>((resolve, reject) => {
-          exec('pm2 restart gydschain-api --update-env', { timeout: 15000 }, (err) => {
+          exec(`pm2 restart ${pm2AppName} --update-env`, { timeout: 15000 }, (err) => {
             if (err) reject(err); else resolve();
           });
         });

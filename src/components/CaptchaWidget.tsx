@@ -37,7 +37,25 @@ interface Props {
 }
 
 // ── Config ────────────────────────────────────────────────────────────────────
-const HCAPTCHA_SITE_KEY = (import.meta as any).env?.VITE_HCAPTCHA_SITE_KEY ?? '';
+interface HCaptchaApi {
+  render: (container: HTMLElement, options: {
+    sitekey: string;
+    theme: 'dark' | 'light';
+    callback: (token: string) => void;
+    'expired-callback': () => void;
+    'error-callback': () => void;
+  }) => string;
+  remove: (widgetId: string) => void;
+  reset: (widgetId: string) => void;
+}
+
+declare global {
+  interface Window {
+    hcaptcha?: HCaptchaApi;
+  }
+}
+
+const HCAPTCHA_SITE_KEY = import.meta.env.VITE_HCAPTCHA_SITE_KEY ?? '';
 
 // Last-known server decision on whether the offline fallback may be used.
 // Cached so it still applies when the API itself becomes unreachable.
@@ -46,7 +64,9 @@ function fallbackAllowed(): boolean {
   try { return sessionStorage.getItem(FALLBACK_FLAG_KEY) !== 'false'; } catch { return true; }
 }
 function setFallbackAllowed(allowed: boolean) {
-  try { sessionStorage.setItem(FALLBACK_FLAG_KEY, allowed ? 'true' : 'false'); } catch {}
+  try { sessionStorage.setItem(FALLBACK_FLAG_KEY, allowed ? 'true' : 'false'); } catch {
+    // Storage may be unavailable in restricted browsing contexts.
+  }
 }
 
 // ── hCaptcha widget (CDN-based, no npm package needed) ────────────────────────
@@ -63,11 +83,11 @@ const HCaptchaWidget = ({
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const widgetIdRef  = useRef<string | null>(null);
-  const [loaded, setLoaded]   = useState(!!(window as any).hcaptcha);
+  const [loaded, setLoaded]   = useState(!!window.hcaptcha);
   const [errored, setErrored] = useState(false);
 
   const renderWidget = useCallback(() => {
-    const hc = (window as any).hcaptcha;
+    const hc = window.hcaptcha;
     if (!hc || !containerRef.current) return;
     // Clear any previous render first
     containerRef.current.innerHTML = '';
@@ -84,7 +104,7 @@ const HCaptchaWidget = ({
 
   // Load hCaptcha script once
   useEffect(() => {
-    const win = window as any;
+    const win = window;
     if (win.hcaptcha) { setLoaded(true); return; }
 
     const existing = document.getElementById('hcaptcha-script');
@@ -109,7 +129,7 @@ const HCaptchaWidget = ({
     if (!loaded) return;
     renderWidget();
     return () => {
-      const hc = (window as any).hcaptcha;
+      const hc = window.hcaptcha;
       if (hc && widgetIdRef.current !== null) {
         try { hc.remove(widgetIdRef.current); } catch {}
       }
@@ -121,7 +141,7 @@ const HCaptchaWidget = ({
     if (!widgetRef) return;
     widgetRef.current = {
       reset: () => {
-        const hc = (window as any).hcaptcha;
+        const hc = window.hcaptcha;
         if (hc && widgetIdRef.current !== null) {
           try { hc.reset(widgetIdRef.current); } catch {}
         }
@@ -220,7 +240,7 @@ const MathChallengeWidget = ({
   const onExpireRef = useRef(onExpire);
   useEffect(() => { onExpireRef.current = onExpire; }, [onExpire]);
 
-  const useLocalChallenge = useCallback(() => {
+  const activateLocalChallenge = useCallback(() => {
     // Server-side feature flag: while the backend reports attack conditions
     // (or an admin turned the fallback off), never issue a local challenge.
     if (!fallbackAllowed()) {
@@ -262,7 +282,7 @@ const MathChallengeWidget = ({
           return fetchChallenge(autoFocus, attempt + 1);
         }
         // Graceful degradation instead of a dead-end error message.
-        useLocalChallenge();
+        activateLocalChallenge();
         return;
       }
       const data = await res.json();
@@ -278,12 +298,12 @@ const MathChallengeWidget = ({
         await new Promise(r => setTimeout(r, RETRY_DELAY_MS));
         return fetchChallenge(autoFocus, attempt + 1);
       }
-      useLocalChallenge();
+      activateLocalChallenge();
     } finally {
       setLoading(false);
       if (autoFocus) setTimeout(() => inputRef.current?.focus(), 100);
     }
-  }, [useLocalChallenge]);
+  }, [activateLocalChallenge]);
 
   // Fetch exactly once on mount, without stealing focus. Subsequent fresh
   // challenges only come from an explicit reset() call (e.g. after a failed
@@ -299,7 +319,7 @@ const MathChallengeWidget = ({
 
   const handleChange = (val: string) => {
     // Only allow digits and minus sign
-    const cleaned = val.replace(/[^0-9\-]/g, '');
+    const cleaned = val.replace(/[^0-9-]/g, '');
     setAnswer(cleaned);
 
     // Server-issued challenges are validated server-side in verifyCaptcha().

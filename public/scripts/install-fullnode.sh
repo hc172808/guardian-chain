@@ -103,6 +103,7 @@ for port in "$RPC_PORT" "$WS_PORT" "$P2P_PORT"; do
   [[ "$port" =~ ^[0-9]{1,5}$ ]] && (( 10#$port >= 1 && 10#$port <= 65535 )) || die "Invalid node port"
 done
 [[ "$RPC_PORT" != "$P2P_PORT" ]] || die "RPC and P2P ports must differ"
+bash "$SCRIPT_DIR/node-source-preflight.sh" "$PROJECT_ROOT" "$SOURCE_ROLE" "$NODE_SOURCE_DIR"
 
 # ── OS detection ──────────────────────────────────────────────────────────────
 . /etc/os-release 2>/dev/null || die "Cannot read /etc/os-release"

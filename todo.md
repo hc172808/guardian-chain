@@ -272,7 +272,7 @@ cat drizzle/migrations/XXXX_my_migration.sql | psql "$DATABASE_URL"
 - [x] Preflight child scripts before any package installation; report failures without printing commands or credentials.
 - [x] Fix PostgreSQL client-only helper ordering and hide connection credentials during its read-only check.
 - [x] Preserve existing firewall rules and allow the current SSH connection's port instead of resetting UFW.
-- [ ] Run isolated execution regressions and the existing shell-script suite; installation on the target server is not performed here.
+- [x] Run isolated execution regressions and the existing shell-script suite; `python3 scripts/test-install.py`, `python3 scripts/test-install-all-nodes.py`, and `bash scripts/test-scripts.sh` all pass. Installation on the target server is not performed here.
 
 ---
 
@@ -282,3 +282,9 @@ cat drizzle/migrations/XXXX_my_migration.sql | psql "$DATABASE_URL"
 - [x] Connected read-only and scanned public table text/JSON fields for whole-word `demo`, `mock`, `sample`, and `test` markers. Found zero candidates and deleted no records.
 - [x] Tested `https://rpc.netlifegy.com` with JSON-RPC `eth_chainId` and `net_version`, plus `/`, `/health`, and `/api/health`. Every request returned Cloudflare 502, so the remote origin node could not be verified.
 - [ ] Re-test the RPC after the remote origin service and reverse proxy are reachable; the app HTTP health check was not available locally on port 5001.
+
+## 2026-12-21 — Installer scope clarification
+
+- [x] Clarify that option 4 / `install-all-nodes.sh --all` installs the standard bootnode + fullnode + lite-node bundle, not validator, genesis, or dedicated RPC roles; document the scope in installer prompts and usage comments.
+- [x] Add source preflight checks for required node Go modules and entry points in the master, multi-role, standalone role installers, and admin installer download flow; reject incomplete bundles before package installation or credential creation.
+- [x] Add regression coverage for missing selected sources and verify no child installer or credential setup runs before preflight passes.

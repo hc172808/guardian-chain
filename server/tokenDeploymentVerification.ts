@@ -171,7 +171,7 @@ export async function verifyGrc20Deployment(
   }
   const requested = validateInput(input);
 
-  let chain = await rpc("eth_chainId");
+  const chain = await rpc("eth_chainId");
   if (Number(parseQuantity(chain.result)) !== GYDS_MAINNET_CHAIN_ID) {
     fail(`The configured server RPC is not on GYDS mainnet (expected chain ID ${GYDS_MAINNET_CHAIN_ID}).`);
   }

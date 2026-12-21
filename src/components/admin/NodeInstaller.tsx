@@ -155,6 +155,7 @@ export function NodeInstaller() {
       // These installers source helpers relative to their own script directory.
       'NODE_NETWORK_SCRIPT="$(fetch_node_script node-network.sh)"',
       'NODE_PROFILE_SCRIPT="$(fetch_node_script node-profile.sh)"',
+      'fetch_node_script node-source-preflight.sh >/dev/null',
       '',
     ];
     selectedNodes.forEach(n => {

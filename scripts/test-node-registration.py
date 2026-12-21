@@ -45,6 +45,10 @@ class LocalNodeRegistrationTests(unittest.TestCase):
             systemctl.write_text("#!/bin/sh\nexit 0\n")
             systemctl.chmod(0o755)
 
+            hostname = bin_dir / "hostname"
+            hostname.write_text("#!/bin/sh\nprintf '%s\\n' 'fixture-host'\n")
+            hostname.chmod(0o755)
+
             capture = root / "registered.sql"
             env = {
                 **os.environ,

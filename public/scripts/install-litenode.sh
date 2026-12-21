@@ -91,6 +91,7 @@ valid_port() {
 valid_port "$RPC_PORT" || die "RPC port must be from 1 to 65535."
 valid_port "$P2P_PORT" || die "P2P port must be from 1 to 65535."
 [[ "$RPC_PORT" != "$P2P_PORT" ]] || die "Lite API and P2P ports must be different."
+bash "$SCRIPT_DIR/node-source-preflight.sh" "$PROJECT_ROOT" litenode "$NODE_SOURCE_DIR"
 
 # ── OS & arch ─────────────────────────────────────────────────────────────────
 OS="$(uname -s)"

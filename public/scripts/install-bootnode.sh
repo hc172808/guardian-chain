@@ -83,6 +83,7 @@ require_mainnet_genesis_hash() {
 
 require_mainnet_genesis_hash || exit 1
 require_root
+bash "$SCRIPT_DIR/node-source-preflight.sh" "$PROJECT_ROOT" bootnode "$SRC_DIR"
 
 # ---------------------- 1. System packages ----------------------
 log "Updating apt and installing prerequisites..."

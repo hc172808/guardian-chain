@@ -119,7 +119,7 @@ const ATTACK_PATTERNS: { name: string; re: RegExp; severity: "medium" | "high" |
   // Command / path
   { name: "Shell injection",          re: /[;&|`$]\s*(rm|cat|bash|sh|python|wget|curl|chmod|nc|netcat)\b/i,                   severity: "critical" },
   { name: "Path traversal",           re: /\.\.[/\\]|%2e%2e[/\\%]|\.\.%2f|%252e%252e/i,                                      severity: "high"     },
-  { name: "Null byte injection",      re: /%00|\x00/,                                                                         severity: "high"     },
+  { name: "Null byte injection",      re: /%00/,                                                                         severity: "high"     },
   // XSS / template / code
   { name: "XSS attempt",             re: /<script[\s>]|javascript:|on\w+\s*=/i,                                               severity: "high"     },
   { name: "SSTI",                     re: /\{\{.*?\}\}|\{%.*?%\}|\$\{[^}]{2,}\}/,                                             severity: "high"     },
@@ -760,7 +760,8 @@ export function aiFirewallMiddleware(req: any, res: any, next: any) {
     // Combine body + query string for inspection
     const bodyStr  = req.body && typeof req.body === "object" ? JSON.stringify(req.body) : "";
     const queryStr = req.url?.split("?")[1] ?? "";
-    const target   = bodyStr + " " + decodeURIComponent(queryStr);
+    const target = (bodyStr + " " + decodeURIComponent(queryStr))
+      .replace(/\x00/g, "%00");
 
     for (const { name, re, severity } of ATTACK_PATTERNS) {
       if (re.test(target)) {
