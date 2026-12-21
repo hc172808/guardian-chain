@@ -10,7 +10,7 @@ export interface ActivityEvent {
   user?: string;
   ip?: string;
   ts: string;
-  meta?: Record<string, any>;
+  meta?: Record<string, unknown>;
 }
 
 const MAX_HISTORY = 200;

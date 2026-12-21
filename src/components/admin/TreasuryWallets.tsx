@@ -97,7 +97,7 @@ export function TreasuryWallets() {
     }
   }, [toast, from]);
 
-  useEffect(() => { void load(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, []);
+  useEffect(() => { void load();   }, []);
 
   const totalHeld = useMemo(
     () => wallets.reduce((s, w) => s + Number(w.balance || 0), 0),

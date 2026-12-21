@@ -27,6 +27,12 @@ interface ResponseEntry {
 const queryStore  = new Map<string, QueryEntry>();
 const responseStore = new Map<string, ResponseEntry>();
 
+function truncateQueryKey(key: string): string {
+  const prefix = key.slice(0, 80);
+  const separatorIndex = prefix.indexOf(String.fromCharCode(0));
+  return separatorIndex === -1 ? prefix : `${prefix.slice(0, separatorIndex)}…`;
+}
+
 let totalQueryHits   = 0;
 let totalQueryMisses = 0;
 let totalResHits     = 0;
@@ -118,7 +124,7 @@ export function getCacheStats() {
     .sort(([, a], [, b]) => b.hits - a.hits)
     .slice(0, 8)
     .map(([k, v]) => ({
-      key: k.slice(0, 80).replace(/\x00.*$/, '…'),
+      key: truncateQueryKey(k),
       hits: v.hits,
       ageSeconds: Math.round((now - v.ts) / 1000),
     }));

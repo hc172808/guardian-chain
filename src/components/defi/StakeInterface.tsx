@@ -135,7 +135,11 @@ export const StakeInterface = () => {
           ? `${amount.toFixed(4)} GYD transferred on-chain. TX: ${data.transaction?.txHash ?? 'submitted'}`
           : `${Number(data.amountReturned ?? 0).toFixed(4)} GYD transferred back on-chain${Number(data.unstakeFee ?? 0) > 0 ? ` · ${Number(data.unstakeFee).toFixed(4)} GYD unstake fee` : ''}${Number(data.rewardsRealized ?? 0) > 0 ? ` · ${Number(data.rewardsRealized).toFixed(4)} GYD rewards` : ''}.`,
       });
-      type === 'stake' ? setStakeAmount('') : setUnstakeAmount('');
+      if (type === 'stake') {
+        setStakeAmount('');
+      } else {
+        setUnstakeAmount('');
+      }
       await Promise.all([loadPosition(), fetchStats()]);
     } catch (e: any) {
       toast({ title: 'Transaction Failed', description: e.message, variant: 'destructive' });

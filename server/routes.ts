@@ -923,7 +923,7 @@ export function registerRoutes(expressApp: Express) {
     if (parsed.username || parsed.password || parsed.search || parsed.hash || (parsed.pathname && parsed.pathname !== '/')) {
       return res.status(400).json({ ok: false, error: 'Enter only the node host and port, for example http://203.0.113.10:8545.' });
     }
-    let host = normalizeNodeHost(parsed.hostname);
+    const host = normalizeNodeHost(parsed.hostname);
     const port = parsed.port ? parseInt(parsed.port, 10) : 8545;
     if (!Number.isInteger(port) || port < 1 || port > 65535) {
       return res.status(400).json({ ok: false, error: 'RPC port must be between 1 and 65535.' });

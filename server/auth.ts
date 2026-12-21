@@ -1,7 +1,7 @@
 import passport from "passport";
 import { Strategy as LocalStrategy } from "passport-local";
 import session from "express-session";
-import type { Express, RequestHandler } from "express";
+import type { Express, NextFunction, Request, Response, RequestHandler } from "express";
 import connectPg from "connect-pg-simple";
 import bcrypt from "bcryptjs";
 import { ethers } from "ethers";
@@ -97,27 +97,29 @@ setInterval(() => {
 // privileged users with a blunt 429 before their exemption ever got checked.
 // Skip the count entirely for privileged usernames/wallets so admin/founder
 // never stall here, no matter how many legitimate attempts they make.
-async function isPrivilegedAuthRequest(req: any): Promise<boolean> {
+async function isPrivilegedAuthRequest(req: Request): Promise<boolean> {
   try {
     const { isPrivilegedUsername, isPrivilegedWallet } = await import("./security");
     const username = req.body?.username ?? req.body?.email;
     if (username && (await isPrivilegedUsername(String(username)).catch(() => false))) return true;
     const address = req.body?.address ?? req.query?.address;
     if (address && (await isPrivilegedWallet(String(address)).catch(() => false))) return true;
-  } catch {}
+  } catch {
+    // Best-effort side effects must not block the primary authentication response.
+  }
   return false;
 }
 const authLimiter = rateLimit({
   windowMs: 15 * 60_000, max: 20, standardHeaders: true, legacyHeaders: false,
   message: { error: "Too many requests, please try again later." },
-  skip: (req: any) => isPrivilegedAuthRequest(req) as any,
+  skip: (req) => isPrivilegedAuthRequest(req),
 });
 // TOTP / backup-code verify: tighter (10 per 15 min) — brute-force protection
 const totpLimiter = rateLimit({ windowMs: 15 * 60_000, max: 10, standardHeaders: true, legacyHeaders: false, message: { error: "Too many 2FA attempts. Please wait 15 minutes." } });
 // Password-reset confirm: even tighter (5 per 30 min) — token enumeration protection
 const resetConfirmLimiter = rateLimit({ windowMs: 30 * 60_000, max: 5, standardHeaders: true, legacyHeaders: false, message: { error: "Too many reset attempts. Please wait 30 minutes." } });
 
-function requireAuth(req: any, res: any, next: any) {
+function requireAuth(req: Request, res: Response, next: NextFunction) {
   if (!req.isAuthenticated()) return res.status(401).json({ error: "Unauthorized" });
   next();
 }
@@ -496,7 +498,9 @@ export async function setupAuth(app: Express): Promise<void> {
             `UPDATE users SET last_login_ip=$1, last_login_at=NOW() WHERE id=$2`,
             [ip, user.id]
           );
-        } catch {}
+        } catch {
+    // Best-effort side effects must not block the primary authentication response.
+  }
         clearLoginFailures(ip).catch(() => {});
         // Trust this IP for the session and remove any prior auto-ban so the user
         // isn't blocked mid-session (e.g. after prior failed attempts from same IP).
@@ -508,7 +512,9 @@ export async function setupAuth(app: Express): Promise<void> {
           // but activity is still monitored (last_seen_at keeps updating).
           const roles = Array.isArray(user.roles) ? user.roles.join(",") : (user.role ?? null);
           await addIpToWhitelist(ip, { userId: user.id, username: user.username ?? user.email, role: roles }).catch(() => {});
-        } catch {}
+        } catch {
+    // Best-effort side effects must not block the primary authentication response.
+  }
         clearLockout(submittedUsername).catch(() => {});
         // Audit log
         try {
@@ -519,12 +525,16 @@ export async function setupAuth(app: Express): Promise<void> {
             details: { username: user.username, ua: req.headers['user-agent'] } as any,
             ipAddress: ip,
           } as any);
-        } catch {}
+        } catch {
+    // Best-effort side effects must not block the primary authentication response.
+  }
         res.json({ ok: true });
         try {
           const { broadcastActivity } = await import('./activityFeed');
           broadcastActivity({ type: 'login', title: 'User Login', detail: `${user.username ?? user.email ?? 'unknown'} signed in`, user: user.username ?? user.email, ip });
-        } catch {}
+        } catch {
+    // Best-effort side effects must not block the primary authentication response.
+  }
       });
     })(req, res, next);
   });
@@ -576,7 +586,9 @@ export async function setupAuth(app: Express): Promise<void> {
           await clearLoginFailures(ip).catch(() => {});
           console.log(`[auth] Privileged wallet ${addr} signed in — cleared bans/failures for ${ip}`);
         }
-      } catch {}
+      } catch {
+    // Best-effort side effects must not block the primary authentication response.
+  }
       const privilegedRole = addr === (process.env.FOUNDER_WALLET_ADDRESS ?? process.env.FOUNDER_WALLET ?? "0x6422d12bfaddee5142bfad21b3006a74d09017b1").toLowerCase()
         ? "founder" : undefined;
 
@@ -613,19 +625,25 @@ export async function setupAuth(app: Express): Promise<void> {
           `UPDATE users SET last_login_ip=$1, last_login_at=NOW() WHERE id=$2`,
           [clientIp, user.id]
         );
-      } catch {}
+      } catch {
+    // Best-effort side effects must not block the primary authentication response.
+  }
       _clearFails(clientIp).catch(() => {});
       _removeBan(clientIp).catch(() => {});
       try {
         const { addIpToWhitelist } = await import("./security");
         await addIpToWhitelist(clientIp, { userId: user.id, username: user.username ?? addr, role: privilegedRole }).catch(() => {});
-      } catch {}
+      } catch {
+    // Best-effort side effects must not block the primary authentication response.
+  }
       res.json({ ok: true });
       try {
         const { broadcastActivity } = await import('./activityFeed');
         const shortAddr = `${addr.slice(0, 6)}…${addr.slice(-4)}`;
         broadcastActivity({ type: 'login', title: 'Web3 Login', detail: `${shortAddr} connected`, user: shortAddr, ip: clientIp });
-      } catch {}
+      } catch {
+    // Best-effort side effects must not block the primary authentication response.
+  }
     } catch (err: any) {
       console.error("Web3 auth error:", err.message);
       res.status(500).json({ error: "Web3 authentication failed" });
@@ -790,7 +808,9 @@ export async function setupAuth(app: Express): Promise<void> {
         if (!valid) {
           // Try backup codes
           let codes: string[] = [];
-          try { codes = JSON.parse(u.totp_backup_codes || "[]"); } catch {}
+          try { codes = JSON.parse(u.totp_backup_codes || "[]"); } catch {
+    // Best-effort side effects must not block the primary authentication response.
+  }
           const codeHash = crypto.createHash("sha256").update(String(totpCode).toUpperCase().trim()).digest("hex");
           const idx = codes.indexOf(codeHash);
           if (idx === -1) return res.status(403).json({ error: "Invalid authenticator code or backup code" });
@@ -1090,26 +1110,38 @@ export async function setupAuth(app: Express): Promise<void> {
       // same or different IP starts clean.
       await clearLoginFailures(ip).catch(() => {});
       await removeIpBan(ip).catch(() => {});
-    } catch {}
+    } catch {
+    // Best-effort side effects must not block the primary authentication response.
+  }
     try {
       if (req.session) {
         (req.session as any).ip = undefined;
         (req.session as any).loginAt = undefined;
       }
-    } catch {}
+    } catch {
+    // Best-effort side effects must not block the primary authentication response.
+  }
   }
 
   app.get("/api/auth/logout", async (req, res) => {
     await performLogoutCleanup(req);
     req.logout(() => {
-      req.session?.destroy?.(() => res.redirect("/auth")) ?? res.redirect("/auth");
+      if (req.session?.destroy) {
+        req.session.destroy(() => res.redirect("/auth"));
+      } else {
+        res.redirect("/auth");
+      }
     });
   });
 
   app.post("/api/auth/logout", async (req, res) => {
     await performLogoutCleanup(req);
     req.logout(() => {
-      req.session?.destroy?.(() => res.json({ ok: true })) ?? res.json({ ok: true });
+      if (req.session?.destroy) {
+        req.session.destroy(() => res.json({ ok: true }));
+      } else {
+        res.json({ ok: true });
+      }
     });
   });
 
