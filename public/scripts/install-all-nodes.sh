@@ -13,7 +13,9 @@
 #    --fullnode       Install founder full node + RPC  (ports 8546, 30303)
 #    --litenode       Install lite node               (port 3030 API)
 #    --rpc            Install dedicated RPC node      (port 8546)
-#    --all            Install bootnode + fullnode + litenode
+#    --all            Install the standard bundle: bootnode + fullnode + litenode
+#                     Excludes the dedicated RPC, validator, and genesis roles.
+#                     Bootnode requires bundled source; lite node requires trusted peers.
 #
 #  Port-conflict awareness: each subsequent node auto-shifts ports if needed.
 #═══════════════════════════════════════════════════════════════════════════════

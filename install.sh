@@ -127,7 +127,8 @@ if [[ -z "$MODE" && "$NONINTERACTIVE" != "1" ]]; then
   echo -e "       [3e] Bootnode             (peer discovery only)"
   echo -e "       [3f] Genesis node         (network genesis/bootstrap)"
   echo ""
-  echo -e "  ${GREEN}[4]${NC}  Everything (requirements + dashboard + all nodes)"
+  echo -e "  ${GREEN}[4]${NC}  Standard stack (requirements + dashboard + bootnode + full + lite)"
+  echo -e "       (Excludes validator, genesis, and dedicated RPC; install those separately)"
   echo ""
   echo -e "  ${GREEN}[5]${NC}  Update / redeploy existing installation"
   echo ""
@@ -345,10 +346,10 @@ case "$MODE" in
     run_script "install-genesis.sh"
     ;;
 
-  # ── 4. Everything ──────────────────────────────────────────────────────────
+  # ── 4. Standard stack ───────────────────────────────────────────────────────
   all)
-    step "Full installation — requirements + dashboard + all node types"
-    warn "This will install ALL components. This may take 15-30 minutes."
+    step "Standard stack — requirements + dashboard + bootnode + full + lite nodes"
+    warn "Validator, genesis, and dedicated RPC nodes are not included; install those separately. This may take 15-30 minutes."
 
     if [[ "$NONINTERACTIVE" != "1" ]]; then
       read -rp "Continue? (y/N) " -n 1 _all_ok; echo
@@ -367,7 +368,7 @@ case "$MODE" in
       exit 1
     fi
 
-    info "3/3 — All node types"
+    info "3/3 — Standard node bundle (bootnode + full + lite)"
     ALL_NODES_SCRIPT=$(find_script "install-all-nodes.sh")
     if [[ -z "$ALL_NODES_SCRIPT" ]]; then
       err "install-all-nodes.sh was not found; the dashboard is installed, but node installation did not run."

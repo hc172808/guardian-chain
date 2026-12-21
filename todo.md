@@ -282,3 +282,7 @@ cat drizzle/migrations/XXXX_my_migration.sql | psql "$DATABASE_URL"
 - [x] Connected read-only and scanned public table text/JSON fields for whole-word `demo`, `mock`, `sample`, and `test` markers. Found zero candidates and deleted no records.
 - [x] Tested `https://rpc.netlifegy.com` with JSON-RPC `eth_chainId` and `net_version`, plus `/`, `/health`, and `/api/health`. Every request returned Cloudflare 502, so the remote origin node could not be verified.
 - [ ] Re-test the RPC after the remote origin service and reverse proxy are reachable; the app HTTP health check was not available locally on port 5001.
+
+## 2026-12-21 — Installer scope clarification
+
+- [x] Clarify that option 4 / `install-all-nodes.sh --all` installs the standard bootnode + fullnode + lite-node bundle, not validator, genesis, or dedicated RPC roles; document the scope in installer prompts and usage comments.
