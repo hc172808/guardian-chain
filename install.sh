@@ -254,9 +254,18 @@ case "$MODE" in
     require_script "requirements.sh" >/dev/null
     require_script "deploy-dashboard.sh" >/dev/null
     require_script "env-file.sh" >/dev/null
-    require_script "install-all-nodes.sh" >/dev/null ;;
+    require_script "install-all-nodes.sh" >/dev/null
+    require_script "install-bootnode.sh" >/dev/null
+    require_script "install-fullnode.sh" >/dev/null
+    require_script "install-litenode.sh" >/dev/null
+    require_script "node-network.sh" >/dev/null
+    require_script "node-profile.sh" >/dev/null
+    NODE_SOURCE_PREFLIGHT=$(require_script "node-source-preflight.sh") ;;
   fullnode|litenode|validator|rpc|bootnode|genesis)
     require_script "requirements.sh" >/dev/null
+    require_script "node-network.sh" >/dev/null
+    case "$MODE" in fullnode|litenode) require_script "node-profile.sh" >/dev/null ;; esac
+    NODE_SOURCE_PREFLIGHT=$(require_script "node-source-preflight.sh")
     NODE_SCRIPT="install-${MODE}.sh"
     case "$MODE" in
       validator) NODE_SCRIPT="install-validatornode.sh" ;;
@@ -268,6 +277,29 @@ case "$MODE" in
 esac
 prompt_all_configuration
 validate_all_configuration
+
+preflight_node_source() {
+  local role="$1" source_dir="${2:-}"
+  bash "$NODE_SOURCE_PREFLIGHT" "$PROJECT_ROOT" "$role" "$source_dir"
+}
+
+if [[ -n "${NODE_SOURCE_PREFLIGHT:-}" ]]; then
+  PROJECT_ROOT="${PROJECT_ROOT:-$(cd "$(dirname "$NODE_SOURCE_PREFLIGHT")/../.." && pwd)}"
+  case "$MODE" in
+    all)
+      preflight_node_source bootnode
+      preflight_node_source fullnode
+      preflight_node_source litenode
+      ;;
+    fullnode) preflight_node_source fullnode "${NODE_SOURCE_DIR:-}" ;;
+    litenode) preflight_node_source litenode "${NODE_SOURCE_DIR:-}" ;;
+    validator) preflight_node_source validatornode "${NODE_SOURCE_DIR:-}" ;;
+    rpc) preflight_node_source rpcnode "${NODE_SOURCE_DIR:-}" ;;
+    bootnode) preflight_node_source bootnode "${SRC_DIR:-}" ;;
+    genesis) preflight_node_source genesis "${NODE_SOURCE_DIR:-}" ;;
+  esac
+fi
+
 REQ_SCRIPT=$(find_script "requirements.sh" || true)
 # Do not print the failing command: it could contain credentials.
 trap 'status=$?; err "Installation failed during $MODE (line $LINENO, exit $status). Review the preceding error; installation is incomplete."; exit "$status"' ERR

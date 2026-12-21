@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import tempfile
 
@@ -24,6 +25,10 @@ def make_fixture(root: Path) -> tuple[Path, Path, dict[str, str]]:
         installer_text.replace(ROOT_GUARD, ": # bypass root-only guard in isolated mock test")
     )
     (scripts / "node-profile.sh").write_text("# test dependency\n")
+    shutil.copy(
+        ROOT / "public/scripts/node-source-preflight.sh",
+        scripts / "node-source-preflight.sh",
+    )
     (scripts / "node-network.sh").write_text(
         "node_network_resolve_p2p_host() {\n"
         "  GYDS_P2P_ADVERTISE_HOST=\"${GYDS_P2P_ADVERTISE_HOST:-203.0.113.10}\"\n"
@@ -46,12 +51,25 @@ def make_fixture(root: Path) -> tuple[Path, Path, dict[str, str]]:
     (scripts / "install-litenode.sh").write_text("echo MOCK_ROLE=litenode\n")
     (scripts / "register-local-nodes.sh").write_text("exit 0\n")
 
-    source = root / "source"
-    source.mkdir()
+    source = root / "public/blockchain-go"
+    (source / "cmd/bootnode").mkdir(parents=True)
+    (source / "go.mod").write_text("module chaincore\n")
+    (source / "cmd/bootnode/main.go").write_text("package main\n")
+    modules = {
+        "fullnode": "github.com/gydschain/fullnode",
+        "rpcnode": "github.com/gydschain/rpcnode",
+        "litenode": "github.com/gydschain/litenode",
+    }
+    for role, module in modules.items():
+        source_dir = root / "node-fixes" / role
+        source_dir.mkdir(parents=True)
+        (source_dir / "go.mod").write_text(f"module {module}\n")
+        (source_dir / "main.go").write_text("package main\n")
     env = {
         "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
         "HOME": str(root),
         "USER": os.environ.get("USER", "tester"),
+        "PROJECT_ROOT": str(root),
         "SRC_DIR": str(source),
         "REPO_URL": "https://invalid.example/test-source.git",
     }
@@ -89,12 +107,8 @@ def main() -> int:
         all_env.pop("GYDS_BOOTSTRAP_NODES", None)
         all_env.pop("GYDS_ALLOWED_NODES", None)
         result = run_case(all_script, all_env, "--all")
-        if result.returncode != 1 or "MOCK_ROLE=full" not in result.stdout:
-            print("FAIL: all-mode did not continue with the fullnode after role skips")
-            print(result.stdout)
-            return 1
-        if "bootnode: bundled source is missing" not in result.stdout:
-            print("FAIL: unsupported bootnode was not recorded as skipped")
+        if result.returncode != 1 or "MOCK_ROLE=full" not in result.stdout or "MOCK_ROLE=bootnode" not in result.stdout:
+            print("FAIL: all-mode did not continue with ready node roles after the lite-node configuration skip")
             print(result.stdout)
             return 1
         if "litenode: trusted bootstrap peers or approved node IDs missing" not in result.stdout:
@@ -106,7 +120,19 @@ def main() -> int:
             print(result.stdout)
             return 1
 
-    print("PASS: node installation failures and skips do not stop other selected roles")
+        missing_script, _, missing_env = make_fixture(base / "missing-source")
+        (Path(missing_env["PROJECT_ROOT"]) / "node-fixes/fullnode/go.mod").unlink()
+        result = run_case(missing_script, missing_env, "--all")
+        if result.returncode == 0 or "Source preflight failed for fullnode" not in result.stdout:
+            print("FAIL: missing fullnode source was not rejected by preflight")
+            print(result.stdout)
+            return 1
+        if "MOCK_ROLE=" in result.stdout:
+            print("FAIL: a node installer ran despite a missing selected source")
+            print(result.stdout)
+            return 1
+
+    print("PASS: source preflight blocks partial installs; ready roles still continue after runtime failures")
     return 0
 
 

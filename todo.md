@@ -286,3 +286,5 @@ cat drizzle/migrations/XXXX_my_migration.sql | psql "$DATABASE_URL"
 ## 2026-12-21 — Installer scope clarification
 
 - [x] Clarify that option 4 / `install-all-nodes.sh --all` installs the standard bootnode + fullnode + lite-node bundle, not validator, genesis, or dedicated RPC roles; document the scope in installer prompts and usage comments.
+- [x] Add source preflight checks for required node Go modules and entry points in the master, multi-role, standalone role installers, and admin installer download flow; reject incomplete bundles before package installation or credential creation.
+- [x] Add regression coverage for missing selected sources and verify no child installer or credential setup runs before preflight passes.

@@ -58,6 +58,7 @@ echo "╚═══════════════════════�
 echo -e "${NC}"
 
 [[ $EUID -eq 0 ]] || { err "Run as root (sudo)."; exit 1; }
+bash "$SCRIPT_DIR/node-source-preflight.sh" "$PROJECT_ROOT" genesis "$NODE_SOURCE_DIR"
 
 warn "This is the GENESIS node — it creates the blockchain from block 0."
 warn "Only run this ONCE on your primary genesis server."

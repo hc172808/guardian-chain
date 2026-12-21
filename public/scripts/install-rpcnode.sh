@@ -84,6 +84,7 @@ while [[ $# -gt 0 ]]; do
     *) warn "Unknown flag: $1"; shift ;;
   esac
 done
+bash "$SCRIPT_DIR/node-source-preflight.sh" "$PROJECT_ROOT" rpcnode "$NODE_SOURCE_DIR"
 
 # ── OS detection ──────────────────────────────────────────────────────────────
 . /etc/os-release 2>/dev/null || die "Cannot read /etc/os-release"

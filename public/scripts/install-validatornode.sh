@@ -88,6 +88,7 @@ done
 if [[ -n "$DOMAIN" && ! "$DOMAIN" =~ ^[A-Za-z0-9][A-Za-z0-9.-]*$ ]]; then
   die "DOMAIN must be a hostname without a scheme or path."
 fi
+bash "$SCRIPT_DIR/node-source-preflight.sh" "$PROJECT_ROOT" validatornode "$NODE_SOURCE_DIR"
 
 # ── OS detection ──────────────────────────────────────────────────────────────
 . /etc/os-release 2>/dev/null || die "Cannot read /etc/os-release"

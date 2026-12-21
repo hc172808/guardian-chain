@@ -24,11 +24,30 @@ class InstallerTests(unittest.TestCase):
         (self.root / "install.sh").write_text(installer)
         (self.root / "scripts").mkdir()
         (self.root / "public/scripts").mkdir(parents=True)
+        shutil.copy(
+            ROOT / "public/scripts/node-source-preflight.sh",
+            self.root / "public/scripts/node-source-preflight.sh",
+        )
+        for role, module in {
+            "fullnode": "github.com/gydschain/fullnode",
+            "rpcnode": "github.com/gydschain/rpcnode",
+            "litenode": "github.com/gydschain/litenode",
+            "validatornode": "github.com/gydschain/validatornode",
+            "genesis": "github.com/gydschain/genesis",
+        }.items():
+            source = self.root / "node-fixes" / role
+            source.mkdir(parents=True, exist_ok=True)
+            (source / "go.mod").write_text(f"module {module}\n")
+            (source / "main.go").write_text("package main\n")
+        bootnode_source = self.root / "public/blockchain-go"
+        (bootnode_source / "cmd/bootnode").mkdir(parents=True)
+        (bootnode_source / "go.mod").write_text("module chaincore\n")
+        (bootnode_source / "cmd/bootnode/main.go").write_text("package main\n")
         self.env = {**os.environ, "NONINTERACTIVE": "1", "EVENTS": str(self.events)}
         # Prevent an installed command from bypassing our redeploy fixture.
         self.bin = self.root / "bin"
         self.bin.mkdir()
-        for name in ("bash", "cat", "dirname", "date", "sed", "uname"):
+        for name in ("bash", "cat", "dirname", "date", "grep", "sed", "uname"):
             source = shutil.which(name)
             if source:
                 (self.bin / name).symlink_to(source)
@@ -127,6 +146,8 @@ class InstallerTests(unittest.TestCase):
 
     def test_node_receives_unattended_setting(self):
         self.stub("requirements.sh")
+        self.stub("node-network.sh")
+        self.stub("node-profile.sh")
         self.stub("install-fullnode.sh")
         self.stub_credentials()
         result = self.run_install("--fullnode", "--noninteractive", env={"NONINTERACTIVE": "0"})
@@ -144,8 +165,51 @@ class InstallerTests(unittest.TestCase):
         self.assertIn("install-all-nodes.sh", result.stderr)
         self.assert_no_children()
 
+    def test_all_missing_child_installer_fails_before_any_child(self):
+        for script in (
+            "requirements.sh", "deploy-dashboard.sh", "env-file.sh", "install-all-nodes.sh",
+            "install-bootnode.sh", "install-fullnode.sh", "node-network.sh", "node-profile.sh",
+        ):
+            self.stub(script)
+        result = self.run_install("--all", env={
+            "GYDS_GENESIS_HASH": "0x" + "1" * 64,
+            "GYDS_BOOTSTRAP_NODES": "enode://node@203.0.113.10:30303",
+            "GYDS_ALLOWED_NODES": "approved-node-id",
+        })
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Script not found: install-litenode.sh", result.stderr)
+        self.assert_no_children()
+
+    def test_individual_node_missing_source_fails_before_requirements(self):
+        self.stub("requirements.sh")
+        self.stub("node-network.sh")
+        self.stub("node-profile.sh")
+        self.stub("install-fullnode.sh")
+        self.stub_credentials()
+        shutil.rmtree(self.root / "node-fixes/fullnode")
+        result = self.run_install("--fullnode")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Source preflight failed for fullnode", result.stderr)
+        self.assert_no_children()
+        self.assertFalse(Path(f"{self.events}.credentials").exists())
+
+    def test_all_missing_node_source_fails_before_credentials_or_children(self):
+        for script in ("requirements.sh", "deploy-dashboard.sh", "env-file.sh", "install-all-nodes.sh", "install-bootnode.sh", "install-fullnode.sh", "install-litenode.sh", "node-network.sh", "node-profile.sh"):
+            self.stub(script)
+        self.stub_credentials()
+        shutil.rmtree(self.root / "node-fixes/litenode")
+        result = self.run_install("--all", env={
+            "GYDS_GENESIS_HASH": "0x" + "1" * 64,
+            "GYDS_BOOTSTRAP_NODES": "enode://node@203.0.113.10:30303",
+            "GYDS_ALLOWED_NODES": "approved-node-id",
+        })
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Source preflight failed for litenode", result.stderr)
+        self.assert_no_children()
+        self.assertFalse(Path(f"{self.events}.credentials").exists())
+
     def test_all_runs_credentials_dashboard_and_nodes_in_order(self):
-        for script in ("requirements.sh", "deploy-dashboard.sh", "env-file.sh", "install-all-nodes.sh"):
+        for script in ("requirements.sh", "deploy-dashboard.sh", "env-file.sh", "install-all-nodes.sh", "install-bootnode.sh", "install-fullnode.sh", "install-litenode.sh", "node-network.sh", "node-profile.sh"):
             self.stub(script)
         self.stub_credentials()
         result = self.run_install("--all", env={
@@ -162,7 +226,7 @@ class InstallerTests(unittest.TestCase):
         ])
 
     def test_all_missing_network_settings_fail_before_any_changes(self):
-        for script in ("requirements.sh", "deploy-dashboard.sh", "env-file.sh", "install-all-nodes.sh"):
+        for script in ("requirements.sh", "deploy-dashboard.sh", "env-file.sh", "install-all-nodes.sh", "install-bootnode.sh", "install-fullnode.sh", "install-litenode.sh", "node-network.sh", "node-profile.sh"):
             self.stub(script)
         self.stub_credentials()
         result = self.run_install("--all", env={
