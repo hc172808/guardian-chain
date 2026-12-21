@@ -15,9 +15,20 @@ function getDatabaseIdentity(raw: string, variableName: string) {
   const database = decodeURIComponent(url.pathname.replace(/^\/+/, ''));
   if (!database) throw new Error(`${variableName} must include a database name`);
 
+  const isSupabasePooler = /\.pooler\.supabase\.com$/i.test(url.hostname);
+  const poolerProjectRef = isSupabasePooler
+    ? /^postgres\.([a-z0-9]{20})$/i.exec(url.username)?.[1]?.toLowerCase()
+    : undefined;
+  const directProjectRef = /^db\.([a-z0-9]{20})\.supabase\.co$/i.exec(url.hostname)?.[1]?.toLowerCase();
+  const supabaseProjectRef = poolerProjectRef ?? directProjectRef;
+
   return {
     database,
-    identity: `${url.hostname.toLowerCase()}:${url.port || '5432'}/${database}`,
+    isStagingNamedDatabase: /(^|[_-])staging($|[_-])/i.test(database),
+    supabaseProjectRef,
+    identity: supabaseProjectRef
+      ? `supabase:${supabaseProjectRef}/${database}`
+      : `${url.hostname.toLowerCase()}:${url.port || '5432'}/${database}`,
   };
 }
 
@@ -35,8 +46,8 @@ export function buildDatabaseConfig(env: RuntimeEnvironment = process.env) {
     }
 
     const stagingDatabase = getDatabaseIdentity(raw, 'STAGING_DATABASE_URL');
-    if (!/(^|[_-])staging($|[_-])/i.test(stagingDatabase.database)) {
-      throw new Error('STAGING_DATABASE_URL must target a database whose name includes staging');
+    if (!stagingDatabase.isStagingNamedDatabase && !stagingDatabase.supabaseProjectRef) {
+      throw new Error('STAGING_DATABASE_URL must target a database whose name includes staging or identifies a Supabase project');
     }
 
     const productionUrl = env.DATABASE_URL?.trim();

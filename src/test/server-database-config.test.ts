@@ -29,11 +29,29 @@ describe('buildDatabaseConfig', () => {
     })).toThrow('must not point to the production database');
   });
 
-  it('requires a staging database name', () => {
+  it('requires a staging database name unless the Supabase project identity is explicit', () => {
     expect(() => buildDatabaseConfig({
       APP_ENV: 'staging',
       STAGING_DATABASE_URL: 'postgresql://stage:secret@db.example:5432/gydschain',
-    })).toThrow('whose name includes staging');
+    })).toThrow('whose name includes staging or identifies a Supabase project');
+  });
+
+  it('accepts a dedicated Supabase pooler project using its project-specific username', () => {
+    const config = buildDatabaseConfig({
+      APP_ENV: 'staging',
+      DATABASE_URL: 'postgresql://postgres.prodprojectref123456@aws-2-us-east-1.pooler.supabase.com:6543/postgres',
+      STAGING_DATABASE_URL: 'postgresql://postgres.stageprojectref12345@aws-2-us-east-1.pooler.supabase.com:6543/postgres',
+    });
+
+    expect(config.connectionString).toBe('postgresql://postgres.stageprojectref12345@aws-2-us-east-1.pooler.supabase.com:6543/postgres');
+  });
+
+  it('rejects a Supabase staging URL that resolves to the production project', () => {
+    expect(() => buildDatabaseConfig({
+      APP_ENV: 'staging',
+      DATABASE_URL: 'postgresql://postgres@db.stageprojectref12345.supabase.co:5432/postgres',
+      STAGING_DATABASE_URL: 'postgresql://postgres.stageprojectref12345@aws-2-us-east-1.pooler.supabase.com:6543/postgres',
+    })).toThrow('must not point to the production database');
   });
 
   it('retains the existing production URL and DB_NAME behavior', () => {
