@@ -6136,7 +6136,7 @@ export function registerRoutes(expressApp: Express) {
       if (alerts.length > 0) {
         const discordMod = await import('./discord').catch(() => null);
         if (discordMod?.discordAlert) {
-          for (const msg of alerts) discordMod.discordAlert(msg).catch(() => {});
+          for (const msg of alerts) discordMod.discordAlert('Monitoring Alert', msg).catch(() => {});
         }
         pgPool?.query(
           `INSERT INTO user_notifications (user_id, title, body, type)

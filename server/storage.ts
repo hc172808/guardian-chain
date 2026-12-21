@@ -1471,7 +1471,7 @@ export const storage = {
   },
 
   async batchMintNftTokens(userId: number, items: Array<{ name: string; collectionId: string; rarity?: string; imageEmoji?: string }>) {
-    const results = [];
+    const results: Array<Record<string, unknown>> = [];
     for (const item of items) {
       results.push(await this.mintNftToken(userId, item));
     }

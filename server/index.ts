@@ -296,7 +296,8 @@ async function runDbPruner() {
     ];
     for (const q of pruneQueries) {
       const r = await pgPool.query(q, q.includes('$1') ? [cutoff] : []).catch(() => ({ rowCount: 0 }));
-      if (r.rowCount > 0) console.log(`[pruner] ${q.split(' ').slice(0, 3).join(' ')}: removed ${r.rowCount} rows`);
+      const removedRows = r.rowCount ?? 0;
+      if (removedRows > 0) console.log(`[pruner] ${q.split(' ').slice(0, 3).join(' ')}: removed ${removedRows} rows`);
     }
     console.log(`[pruner] Daily pruner complete (90-day retention)`);
   } catch (e: any) { console.warn("[pruner] error:", e.message); }
