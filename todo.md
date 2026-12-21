@@ -272,7 +272,7 @@ cat drizzle/migrations/XXXX_my_migration.sql | psql "$DATABASE_URL"
 - [x] Preflight child scripts before any package installation; report failures without printing commands or credentials.
 - [x] Fix PostgreSQL client-only helper ordering and hide connection credentials during its read-only check.
 - [x] Preserve existing firewall rules and allow the current SSH connection's port instead of resetting UFW.
-- [ ] Run isolated execution regressions and the existing shell-script suite; installation on the target server is not performed here.
+- [x] Run isolated execution regressions and the existing shell-script suite; `python3 scripts/test-install.py`, `python3 scripts/test-install-all-nodes.py`, and `bash scripts/test-scripts.sh` all pass. Installation on the target server is not performed here.
 
 ---
 
