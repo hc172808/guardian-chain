@@ -117,7 +117,7 @@ const Landing = () => {
           <motion.div initial={{ opacity: 0, y: 30 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.6 }}>
             <Badge variant="outline" className="mb-6 border-primary/30 text-primary bg-primary/10 px-4 py-1.5 text-sm gap-2">
               <span className="w-2 h-2 rounded-full bg-primary animate-pulse inline-block" />
-              Testnet Live — Chain ID 198282
+              Testnet Live — Chain ID 198281
             </Badge>
             <h1 className="text-5xl md:text-7xl font-black tracking-tight mb-6 leading-none">
               The Future of
