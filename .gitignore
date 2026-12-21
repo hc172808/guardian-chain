@@ -1,6 +1,10 @@
-# Environment secrets — never commit real .env; .env.example is safe to commit
+# Environment secrets — never commit real env files
 .env
-# .env.template and .env.example are committed templates
+.env.*
+# Safe committed templates
+!.env.example
+!.env.template
+!.env.*.template
 
 # Logs
 logs

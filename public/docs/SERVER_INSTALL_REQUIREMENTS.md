@@ -59,16 +59,17 @@ trusted by the server. Set `DB_SSL=false` only for a trusted local database
 that does not use TLS. The application also honors `sslmode=disable` in the
 connection URL.
 
-## Create an isolated staging database
+## Create an isolated staging database and app config
 
 For a staging login test, run `public/scripts/bootstrap-staging-db.py` on the VPS
-that owns the production PostgreSQL connection. It reads `DATABASE_URL` from the
-process environment or parses it from `APP_DIR/.env` (default
+that owns the production PostgreSQL connection. It reads production
+`DATABASE_URL` from the process environment or `APP_DIR/.env` (default
 `/var/www/gydschain/.env`). It verifies that the source has `public.users`, then
-creates a new `gydschain_staging` database on the same PostgreSQL server and
-copies the schema only. It never drops or overwrites an existing database and
-never copies production user rows,
-sessions, or tokens. Run it with an explicit target-name confirmation:
+creates a new `gydschain_staging` database, a dedicated `gydschain_staging_app`
+login, and a private `.env.staging` file. It copies schema only; production user
+rows, sessions, and tokens are not copied. It never drops or overwrites an
+existing database, role, or staging env file. Run it with an explicit target-name
+confirmation:
 
 ```bash
 python3 public/scripts/bootstrap-staging-db.py \
@@ -77,15 +78,32 @@ python3 public/scripts/bootstrap-staging-db.py \
   --confirm gydschain_staging
 ```
 
-Use a separate staging app directory/process and point its server-side
-`DATABASE_URL` at the staging database. Create a disposable test account through
-the app's normal registration flow; do not reuse production credentials.
+The script writes `.env.staging` with `APP_ENV=staging`,
+`STAGING_DATABASE_URL`, a unique session secret, and `PORT=5002`. It does not
+include the production `DATABASE_URL` or production notification credentials.
+The app selects the named env file before initializing database modules, and
+staging refuses to fall back to `DATABASE_URL`. Its database name must include
+`staging`, and it must not be the production database. Keep this file mode 600.
 
-The PostgreSQL role in `DATABASE_URL` must be able to read the source schema,
-create a database, and create the restored schema objects. Install the PostgreSQL
-client utilities (`psql`, `pg_dump`, `pg_restore`) and Python 3 on the VPS first.
-The bootstrap requires an explicit confirmation matching the target database
-name. It does not alter the production `.env` or configure the staging process.
+Start a separate PM2 process with the staging env file and its own port/name;
+for example, from the app directory:
+
+```bash
+APP_ENV_FILE=/var/www/gydschain/.env.staging pm2 start npm \
+  --name gydschain-staging --cwd /var/www/gydschain -- run start
+pm2 save
+```
+
+Configure any staging hostname/reverse-proxy route separately. Create a
+throwaway staging account through the normal registration flow; do not reuse
+production credentials.
+
+The source role in `DATABASE_URL` must be able to read the source schema, create
+a database, create a role, and restore schema objects. The generated staging role
+owns only the staging database and has no production table grants. Install the
+PostgreSQL client utilities (`psql`, `pg_dump`, `pg_restore`) and Python 3 on the
+VPS first. The bootstrap does not alter the production `.env` or production
+schema/data.
 
 ## Verify the connection
 
