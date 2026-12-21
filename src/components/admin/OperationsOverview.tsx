@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { GlassCard } from '@/components/ui/GlassCard';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
@@ -52,7 +52,7 @@ export function OperationsOverview() {
   const [loading, setLoading] = useState(true);
   const [days, setDays] = useState('30');
 
-  const load = async (d = days) => {
+  const load = useCallback(async (d: string) => {
     setLoading(true);
     try {
       setData(await api.get(`/api/admin/overview?days=${d}`));
@@ -61,9 +61,9 @@ export function OperationsOverview() {
     } finally {
       setLoading(false);
     }
-  };
+  }, [toast]);
 
-  useEffect(() => { load(days); /* eslint-disable-next-line */ }, [days]);
+  useEffect(() => { void load(days); }, [days, load]);
 
   const balanceChart = useMemo(
     () => (data?.topBalances ?? []).slice(0, 12).map((b) => ({
