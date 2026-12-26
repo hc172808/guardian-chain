@@ -17,7 +17,9 @@
 # ║    sudo bash install.sh --all                # everything                   ║
 # ║    sudo bash install.sh --dashboard --noninteractive # unattended          ║
 # ╚══════════════════════════════════════════════════════════════════════════════╝
-set -euo pipefail
+# -E: make the ERR trap fire inside functions too (e.g. run_script), so a
+# failing node installer always prints the "Installation failed" notice.
+set -Eeuo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
@@ -206,9 +208,10 @@ run_script() {
 }
 
 prompt_all_configuration() {
-  [[ "$MODE" == "all" && "$NONINTERACTIVE" != "1" && -t 0 ]] || return 0
-  step "Network settings required for all node roles"
-  if [[ "${CHAIN_ID:-198282}" == "198282" && -z "${GYDS_GENESIS_HASH:-}" ]]; then
+  [[ "$MODE" == "all" || "$MODE" == "litenode" ]] || return 0
+  [[ "$NONINTERACTIVE" != "1" && -t 0 ]] || return 0
+  step "Network settings required for the selected node roles"
+  if [[ "$MODE" == "all" && "${CHAIN_ID:-198282}" == "198282" && -z "${GYDS_GENESIS_HASH:-}" ]]; then
     read -rp "Verified mainnet genesis hash (0x + 64 hex characters): " GYDS_GENESIS_HASH
   fi
   if [[ -z "${GYDS_BOOTSTRAP_NODES:-}" ]]; then
@@ -220,27 +223,37 @@ prompt_all_configuration() {
 }
 
 validate_all_configuration() {
-  [[ "$MODE" == "all" ]] || return 0
-  local missing=()
-  if [[ "${CHAIN_ID:-198282}" == "198282" ]]; then
+  [[ "$MODE" == "all" || "$MODE" == "litenode" ]] || return 0
+  local missing=() option="option 4"
+  [[ "$MODE" == "litenode" ]] && option="the lite node install"
+  if [[ "$MODE" == "all" && "${CHAIN_ID:-198282}" == "198282" ]]; then
     if [[ -z "${GYDS_GENESIS_HASH:-}" ]]; then
       missing+=("GYDS_GENESIS_HASH — the verified hash from a trusted production node")
     elif [[ ! "${GYDS_GENESIS_HASH}" =~ ^0x[[:xdigit:]]{64}$ || "${GYDS_GENESIS_HASH,,}" =~ ^0x0{64}$ ]]; then
       err "GYDS_GENESIS_HASH must be a non-zero 0x-prefixed 32-byte hash."
-      err "No packages or services were changed. Correct the value and rerun option 4."
+      err "No packages or services were changed. Correct the value and rerun ${option}."
       return 1
     fi
   fi
   [[ -n "${GYDS_BOOTSTRAP_NODES:-}" ]] || missing+=("GYDS_BOOTSTRAP_NODES — trusted bootstrap peer(s) for the lite node")
   [[ -n "${GYDS_ALLOWED_NODES:-}" ]] || missing+=("GYDS_ALLOWED_NODES — approved peer ID(s) for the lite node")
   if (( ${#missing[@]} > 0 )); then
-    err "Option 4 requires these network settings before installation:"
+    if [[ "$MODE" == "all" ]]; then
+      err "Option 4 requires these network settings before installation:"
+    else
+      err "The lite node install requires these network settings before installation:"
+    fi
     printf '  - %s\n' "${missing[@]}" >&2
-    err "Set them in your protected environment or enter them at the prompts, then rerun option 4."
+    err "Set them in your protected environment or enter them at the prompts, then rerun ${option}."
     err "No packages or services were changed."
     return 1
   fi
-  export CHAIN_ID GYDS_GENESIS_HASH GYDS_BOOTSTRAP_NODES GYDS_ALLOWED_NODES
+  export GYDS_BOOTSTRAP_NODES GYDS_ALLOWED_NODES
+  if [[ "$MODE" == "all" ]]; then
+    export GYDS_GENESIS_HASH="${GYDS_GENESIS_HASH:-}"
+    [[ -n "${CHAIN_ID:-}" ]] && export CHAIN_ID
+  fi
+  return 0
 }
 
 # Validate every dependency before installing packages or changing services.
@@ -265,6 +278,8 @@ case "$MODE" in
     require_script "requirements.sh" >/dev/null
     require_script "node-network.sh" >/dev/null
     case "$MODE" in fullnode|litenode) require_script "node-profile.sh" >/dev/null ;; esac
+    # The lite node is installed through the multi-node installer.
+    [[ "$MODE" != "litenode" ]] || require_script "install-all-nodes.sh" >/dev/null
     NODE_SOURCE_PREFLIGHT=$(require_script "node-source-preflight.sh")
     NODE_SCRIPT="install-${MODE}.sh"
     case "$MODE" in
@@ -322,7 +337,8 @@ case "$MODE" in
   # ── 1. Requirements only ───────────────────────────────────────────────────
   requirements)
     step "Installing system requirements"
-    NONINTERACTIVE="$NONINTERACTIVE" bash "$REQ_SCRIPT" "${REQUIREMENT_ARGS[@]}"
+    # Expand safely when empty: older Bash treats an empty array as unset under set -u.
+    NONINTERACTIVE="$NONINTERACTIVE" bash "$REQ_SCRIPT" ${REQUIREMENT_ARGS[@]+"${REQUIREMENT_ARGS[@]}"}
     ;;
 
   # ── 2. Dashboard ───────────────────────────────────────────────────────────
@@ -442,7 +458,11 @@ if [[ "$MODE" == "requirements" ]]; then
 else
   log "Installation complete — $(date '+%Y-%m-%d %H:%M:%S')"
 fi
-if [[ -n "${GYDS_CREDENTIALS_FILE:-}" && -f "$GYDS_CREDENTIALS_FILE" ]]; then
+# Only modes that sourced install-credentials.sh define gyds_record_node_keys;
+# a GYDS_CREDENTIALS_FILE inherited from the environment must not crash
+# dashboard/requirements/redeploy runs after a successful install.
+if [[ -n "${GYDS_CREDENTIALS_FILE:-}" && -f "$GYDS_CREDENTIALS_FILE" ]] &&
+    declare -F gyds_record_node_keys >/dev/null; then
   gyds_record_node_keys
   info "Your login details and passwords are in: $GYDS_CREDENTIALS_FILE"
   info "View them with: sudo cat $GYDS_CREDENTIALS_FILE"

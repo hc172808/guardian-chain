@@ -4,7 +4,16 @@
 # Existing values in the file are reused, so re-running never changes passwords.
 GYDS_CREDENTIALS_FILE="${GYDS_CREDENTIALS_FILE:-/root/gydschain-credentials.env}"
 
-_gyds_rand() { openssl rand -base64 48 | tr -dc 'A-Za-z0-9' | head -c "$1"; }
+# Generate enough random bytes that the result is always exactly $1 characters
+# after removing non-alphanumerics, and avoid `head` closing the pipe early
+# (a SIGPIPE would fail the pipeline under `set -o pipefail`).
+_gyds_rand() {
+  local len="$1" out=""
+  while (( ${#out} < len )); do
+    out+="$(openssl rand -base64 $(( len * 2 )) | tr -dc 'A-Za-z0-9')"
+  done
+  printf '%s' "${out:0:len}"
+}
 
 gyds_load_or_create_credentials() {
   local mode="$1" dir

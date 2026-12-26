@@ -258,6 +258,77 @@ class InstallerTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.events.read_text(), "gyds-update.sh|1|\n")
 
+    # ── Regression tests: install.sh / install-credentials.sh fixes ──────────
+    LITE_NET = {
+        "GYDS_BOOTSTRAP_NODES": "enode://node@203.0.113.10:30303",
+        "GYDS_ALLOWED_NODES": "approved-node-id",
+    }
+
+    def test_leftover_credentials_file_does_not_crash_dashboard(self):
+        for script in ("requirements.sh", "deploy-dashboard.sh", "env-file.sh"):
+            self.stub(script)
+        creds = self.root / "creds.env"
+        creds.write_text("X=1\n")
+        result = self.run_install("--dashboard", env={"GYDS_CREDENTIALS_FILE": str(creds)})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("command not found", result.stderr)
+
+    def test_node_installer_failure_prints_failure_notice(self):
+        for script in ("requirements.sh", "node-network.sh", "node-profile.sh"):
+            self.stub(script)
+        self.stub("install-fullnode.sh", status=9)
+        self.stub_credentials()
+        result = self.run_install("--fullnode")
+        self.assertEqual(result.returncode, 9)
+        self.assertIn("Installation failed during fullnode", result.stderr)
+
+    def test_litenode_without_peer_settings_fails_before_changes(self):
+        for script in ("requirements.sh", "node-network.sh", "node-profile.sh", "install-litenode.sh", "install-all-nodes.sh"):
+            self.stub(script)
+        self.stub_credentials()
+        result = self.run_install("--litenode")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("GYDS_BOOTSTRAP_NODES", result.stderr)
+        self.assert_no_children()
+
+    def test_litenode_with_peer_settings_runs(self):
+        for script in ("requirements.sh", "node-network.sh", "node-profile.sh", "install-litenode.sh", "install-all-nodes.sh"):
+            self.stub(script)
+        self.stub_credentials()
+        result = self.run_install("--litenode", env=self.LITE_NET)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.events.read_text().splitlines(), [
+            "install-credentials.sh|1|litenode",
+            "requirements.sh|1|--no-docker --no-wireguard",
+            "install-all-nodes.sh|1|--litenode",
+        ])
+
+    def test_litenode_requires_multi_node_installer(self):
+        for script in ("requirements.sh", "node-network.sh", "node-profile.sh", "install-litenode.sh"):
+            self.stub(script)
+        result = self.run_install("--litenode", env=self.LITE_NET)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Script not found: install-all-nodes.sh", result.stderr)
+        self.assert_no_children()
+
+    def test_generated_passwords_have_exact_length(self):
+        helper = ROOT / "public/scripts/install-credentials.sh"
+        creds = self.root / "real-creds.env"
+        command = (
+            'set -euo pipefail; source "$1"; GYDS_CREDENTIALS_FILE="$2"; '
+            'gyds_load_or_create_credentials test; '
+            'echo "${#FOUNDER_PASSWORD} ${#ADMIN_PASSWORD} ${#SESSION_SECRET} ${#PG_PASS} ${#PGADMIN_PASSWORD}"'
+        )
+        for _ in range(20):
+            creds.unlink(missing_ok=True)
+            result = subprocess.run(
+                [shutil.which("bash"), "-c", command, "creds-test", str(helper), str(creds)],
+                capture_output=True, text=True, timeout=10,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stdout.split(), ["24", "24", "64", "32", "20"])
+        self.assertEqual(creds.stat().st_mode & 0o777, 0o600)
+
     def test_env_helpers_copy_and_merge_without_overwriting_existing_values(self):
         helper = ROOT / "public/scripts/env-file.sh"
         example = self.root / ".env.example"
