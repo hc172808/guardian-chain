@@ -33,6 +33,9 @@ RPC_INSTALLED=false
 LITENODE_INSTALLED=false
 FAILED_NODES=()
 SKIPPED_NODES=()
+# Roles waiting for network settings the operator will add later (Admin →
+# Server Config or .env). These are not failures: rerun once they are set.
+PENDING_NODES=()
 
 for arg in "$@"; do
   case "$arg" in
@@ -81,14 +84,35 @@ for role in bootnode fullnode rpc litenode; do
     esac
   fi
 done
+if $INSTALL_BOOTNODE && [[ "${CHAIN_ID:-198282}" == "198282" && -z "${GYDS_GENESIS_HASH:-}" ]]; then
+  echo "⏸ Bootnode is waiting for GYDS_GENESIS_HASH (add it later, then rerun)."
+  PENDING_NODES+=("bootnode: set GYDS_GENESIS_HASH")
+  INSTALL_BOOTNODE=false
+fi
 if $INSTALL_LITENODE && [[ -z "${GYDS_BOOTSTRAP_NODES:-}" || -z "${GYDS_ALLOWED_NODES:-}" ]]; then
-  echo "⚠ Skipping litenode: trusted GYDS_BOOTSTRAP_NODES and GYDS_ALLOWED_NODES are not configured."
-  SKIPPED_NODES+=("litenode: trusted bootstrap peers or approved node IDs missing")
+  echo "⏸ Lite node is waiting for GYDS_BOOTSTRAP_NODES and GYDS_ALLOWED_NODES (add them later, then rerun)."
+  PENDING_NODES+=("litenode: set GYDS_BOOTSTRAP_NODES and GYDS_ALLOWED_NODES (trusted bootstrap peers or approved node IDs missing)")
   INSTALL_LITENODE=false
 fi
+
+print_pending_help() {
+  ((${#PENDING_NODES[@]} > 0)) || return 0
+  echo ""
+  echo "Waiting for network settings (not installed yet):"
+  printf '  • %s\n' "${PENDING_NODES[@]}"
+  echo "  Add them in Admin → Server Config or in ${APP_DIR:-/var/www/gydschain}/.env,"
+  echo "  then rerun the installer with the same option to install these nodes."
+}
+
 if ! $INSTALL_BOOTNODE && ! $INSTALL_FULLNODE && ! $INSTALL_LITENODE && ! $INSTALL_RPC; then
+  if ((${#SKIPPED_NODES[@]} == 0)); then
+    echo "No node was installed yet; every selected node is waiting for network settings."
+    print_pending_help
+    exit 0
+  fi
   echo "No selected node role is ready to install."
   printf 'Skipped: %s\n' "${SKIPPED_NODES[@]}"
+  print_pending_help
   exit 1
 fi
 
@@ -175,8 +199,8 @@ if $INSTALL_LITENODE; then
       LITE_UPSTREAMS="http://127.0.0.1:8545"
     fi
     if [[ -z "$LITE_UPSTREAMS" ]]; then
-      echo "⚠ Skipping litenode: set LITE_RPC_ENDPOINTS or GYDS_UPSTREAM_RPC to a reachable RPC URL."
-      SKIPPED_NODES+=("litenode: reachable HTTP RPC source not configured")
+      echo "⏸ Lite node is waiting for LITE_RPC_ENDPOINTS or GYDS_UPSTREAM_RPC (a reachable RPC URL)."
+      PENDING_NODES+=("litenode: set LITE_RPC_ENDPOINTS or GYDS_UPSTREAM_RPC (reachable HTTP RPC source not configured)")
       LITE_UPSTREAMS=""
     fi
     if [[ -n "$LITE_UPSTREAMS" ]]; then
@@ -225,6 +249,8 @@ $($BOOTNODE_SKIPPED && echo "    • bootnode was skipped (local source missing)
   Logs:    /var/log/gydschain/   (and ~/.gydschain/logs for litenode)
 EOF
 
+print_pending_help
+
 if ((${#SKIPPED_NODES[@]} > 0)); then
   echo ""
   echo "Skipped node roles:"
@@ -242,3 +268,4 @@ if ((${#SKIPPED_NODES[@]} > 0 || ${#FAILED_NODES[@]} > 0)); then
   echo "Other selected node roles were still attempted; successful installs were not rolled back."
   exit 1
 fi
+exit 0

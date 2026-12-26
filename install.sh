@@ -207,52 +207,87 @@ run_script() {
   bash "$path" "$@"
 }
 
+# Network settings can be added later in Admin → Server Config or in .env.
+# Read them from those files (never executed, only KEY=VALUE lines) so a rerun
+# of this installer picks them up without exporting anything by hand.
+NETWORK_SETTING_KEYS=(GYDS_GENESIS_HASH GYDS_BOOTSTRAP_NODES GYDS_ALLOWED_NODES LITE_RPC_ENDPOINTS GYDS_UPSTREAM_RPC)
+load_saved_network_settings() {
+  local app_dir="${APP_DIR:-/var/www/gydschain}" file key val wanted
+  for file in "${app_dir}/gyds-config.env" "${app_dir}/.env" "${SCRIPT_DIR}/.env"; do
+    [[ -f "$file" && -r "$file" ]] || continue
+    while IFS='=' read -r key val || [[ -n "$key" ]]; do
+      key="${key#export }"
+      key="${key//[[:space:]]/}"
+      for wanted in "${NETWORK_SETTING_KEYS[@]}"; do
+        [[ "$key" == "$wanted" ]] || continue
+        val="${val%$'\r'}"
+        val="${val#\"}"; val="${val%\"}"
+        val="${val#\'}"; val="${val%\'}"
+        [[ -z "${!key:-}" && -n "$val" ]] && printf -v "$key" '%s' "$val"
+      done
+    done < "$file"
+  done
+  return 0
+}
+
+network_settings_apply() {
+  [[ "$MODE" == "all" || "$MODE" == "litenode" || "$MODE" == "bootnode" ]]
+}
+
+genesis_hash_needed() {
+  [[ "$MODE" == "all" || "$MODE" == "bootnode" ]] && [[ "${CHAIN_ID:-198282}" == "198282" ]]
+}
+
 prompt_all_configuration() {
-  [[ "$MODE" == "all" || "$MODE" == "litenode" ]] || return 0
+  network_settings_apply || return 0
   [[ "$NONINTERACTIVE" != "1" && -t 0 ]] || return 0
-  step "Network settings required for the selected node roles"
-  if [[ "$MODE" == "all" && "${CHAIN_ID:-198282}" == "198282" && -z "${GYDS_GENESIS_HASH:-}" ]]; then
-    read -rp "Verified mainnet genesis hash (0x + 64 hex characters): " GYDS_GENESIS_HASH
+  step "Network settings (optional — press Enter to skip and add them later)"
+  if genesis_hash_needed && [[ -z "${GYDS_GENESIS_HASH:-}" ]]; then
+    read -rp "Verified mainnet genesis hash (0x + 64 hex characters): " GYDS_GENESIS_HASH || true
   fi
-  if [[ -z "${GYDS_BOOTSTRAP_NODES:-}" ]]; then
-    read -rp "Trusted bootstrap peer(s), comma-separated: " GYDS_BOOTSTRAP_NODES
-  fi
-  if [[ -z "${GYDS_ALLOWED_NODES:-}" ]]; then
-    read -rp "Approved lite-node peer ID(s), comma-separated: " GYDS_ALLOWED_NODES
+  if [[ "$MODE" != "bootnode" ]]; then
+    if [[ -z "${GYDS_BOOTSTRAP_NODES:-}" ]]; then
+      read -rp "Trusted bootstrap peer(s), comma-separated: " GYDS_BOOTSTRAP_NODES || true
+    fi
+    if [[ -z "${GYDS_ALLOWED_NODES:-}" ]]; then
+      read -rp "Approved lite-node peer ID(s), comma-separated: " GYDS_ALLOWED_NODES || true
+    fi
   fi
 }
 
+# Missing settings no longer stop the install: the roles that need them are
+# left waiting and everything else is installed. Values that are present but
+# malformed are still rejected before any change is made.
 validate_all_configuration() {
-  [[ "$MODE" == "all" || "$MODE" == "litenode" ]] || return 0
-  local missing=() option="option 4"
-  [[ "$MODE" == "litenode" ]] && option="the lite node install"
-  if [[ "$MODE" == "all" && "${CHAIN_ID:-198282}" == "198282" ]]; then
+  network_settings_apply || return 0
+  local pending=()
+  if genesis_hash_needed; then
     if [[ -z "${GYDS_GENESIS_HASH:-}" ]]; then
-      missing+=("GYDS_GENESIS_HASH — the verified hash from a trusted production node")
+      pending+=("GYDS_GENESIS_HASH — needed by the bootnode")
     elif [[ ! "${GYDS_GENESIS_HASH}" =~ ^0x[[:xdigit:]]{64}$ || "${GYDS_GENESIS_HASH,,}" =~ ^0x0{64}$ ]]; then
       err "GYDS_GENESIS_HASH must be a non-zero 0x-prefixed 32-byte hash."
-      err "No packages or services were changed. Correct the value and rerun ${option}."
+      err "No packages or services were changed. Correct the value (or remove it to add later) and rerun."
       return 1
     fi
   fi
-  [[ -n "${GYDS_BOOTSTRAP_NODES:-}" ]] || missing+=("GYDS_BOOTSTRAP_NODES — trusted bootstrap peer(s) for the lite node")
-  [[ -n "${GYDS_ALLOWED_NODES:-}" ]] || missing+=("GYDS_ALLOWED_NODES — approved peer ID(s) for the lite node")
-  if (( ${#missing[@]} > 0 )); then
-    if [[ "$MODE" == "all" ]]; then
-      err "Option 4 requires these network settings before installation:"
-    else
-      err "The lite node install requires these network settings before installation:"
-    fi
-    printf '  - %s\n' "${missing[@]}" >&2
-    err "Set them in your protected environment or enter them at the prompts, then rerun ${option}."
-    err "No packages or services were changed."
-    return 1
+  if [[ "$MODE" != "bootnode" ]]; then
+    [[ -n "${GYDS_BOOTSTRAP_NODES:-}" ]] || pending+=("GYDS_BOOTSTRAP_NODES — trusted bootstrap peer(s), needed by the lite node")
+    [[ -n "${GYDS_ALLOWED_NODES:-}" ]] || pending+=("GYDS_ALLOWED_NODES — approved peer ID(s), needed by the lite node")
   fi
-  export GYDS_BOOTSTRAP_NODES GYDS_ALLOWED_NODES
-  if [[ "$MODE" == "all" ]]; then
-    export GYDS_GENESIS_HASH="${GYDS_GENESIS_HASH:-}"
-    [[ -n "${CHAIN_ID:-}" ]] && export CHAIN_ID
+  if (( ${#pending[@]} > 0 )); then
+    warn "These network settings are not set yet, so the nodes that need them will wait:"
+    printf '      - %s\n' "${pending[@]}"
+    warn "The rest of the installation will continue. Add them later in Admin → Server Config"
+    warn "or in ${APP_DIR:-/var/www/gydschain}/.env, then rerun this installer with the same option."
   fi
+  if [[ "$MODE" == "bootnode" && -z "${GYDS_GENESIS_HASH:-}" ]] && genesis_hash_needed; then
+    BOOTNODE_PENDING=1
+  fi
+  export GYDS_BOOTSTRAP_NODES="${GYDS_BOOTSTRAP_NODES:-}" GYDS_ALLOWED_NODES="${GYDS_ALLOWED_NODES:-}"
+  export GYDS_GENESIS_HASH="${GYDS_GENESIS_HASH:-}"
+  [[ -n "${LITE_RPC_ENDPOINTS:-}" ]] && export LITE_RPC_ENDPOINTS
+  [[ -n "${GYDS_UPSTREAM_RPC:-}" ]] && export GYDS_UPSTREAM_RPC
+  [[ -n "${CHAIN_ID:-}" ]] && export CHAIN_ID
   return 0
 }
 
@@ -290,6 +325,8 @@ case "$MODE" in
   redeploy)
     require_script "gyds-update.sh" >/dev/null ;;
 esac
+BOOTNODE_PENDING=0
+network_settings_apply && load_saved_network_settings
 prompt_all_configuration
 validate_all_configuration
 
@@ -331,7 +368,7 @@ case "$MODE" in
     ;;
 esac
 
-# ─── Execute chosen mode ──────────────────────────────────────────────────────
+# ─── Execute chosen mode ───────────────────────────────────────────────────────
 case "$MODE" in
 
   # ── 1. Requirements only ───────────────────────────────────────────────────
@@ -385,7 +422,12 @@ case "$MODE" in
   bootnode)
     step "Installing requirements + Bootnode"
     NONINTERACTIVE="$NONINTERACTIVE" bash "$REQ_SCRIPT" --no-docker
-    run_script "install-bootnode.sh"
+    if [[ "$BOOTNODE_PENDING" == "1" ]]; then
+      warn "Bootnode is waiting for GYDS_GENESIS_HASH. Add it in Admin → Server Config or .env,"
+      warn "then rerun: sudo bash \"$SCRIPT_DIR/install.sh\" --bootnode"
+    else
+      run_script "install-bootnode.sh"
+    fi
     ;;
 
   genesis)

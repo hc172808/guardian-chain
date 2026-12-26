@@ -72,6 +72,7 @@ def make_fixture(root: Path) -> tuple[Path, Path, dict[str, str]]:
         "PROJECT_ROOT": str(root),
         "SRC_DIR": str(source),
         "REPO_URL": "https://invalid.example/test-source.git",
+        "GYDS_GENESIS_HASH": "0x" + "1" * 64,
     }
     return scripts / "install-all-nodes.sh", source, env
 
@@ -103,20 +104,43 @@ def main() -> int:
             print(result.stdout)
             return 1
 
-        all_script, source, all_env = make_fixture(base / "skipped-roles")
+        # Missing lite-node peer settings are added later (Admin -> Server
+        # Config or .env): the lite node waits, the rest installs, exit 0.
+        all_script, source, all_env = make_fixture(base / "pending-roles")
         all_env.pop("GYDS_BOOTSTRAP_NODES", None)
         all_env.pop("GYDS_ALLOWED_NODES", None)
         result = run_case(all_script, all_env, "--all")
-        if result.returncode != 1 or "MOCK_ROLE=full" not in result.stdout or "MOCK_ROLE=bootnode" not in result.stdout:
-            print("FAIL: all-mode did not continue with ready node roles after the lite-node configuration skip")
+        if result.returncode != 0 or "MOCK_ROLE=full" not in result.stdout or "MOCK_ROLE=bootnode" not in result.stdout:
+            print("FAIL: all-mode did not finish the ready node roles while the lite node waits for settings")
             print(result.stdout)
             return 1
-        if "litenode: trusted bootstrap peers or approved node IDs missing" not in result.stdout:
-            print("FAIL: lite node missing trusted peers was not recorded as skipped")
+        if "trusted bootstrap peers or approved node IDs missing" not in result.stdout or "Waiting for network settings" not in result.stdout:
+            print("FAIL: lite node missing trusted peers was not reported as waiting")
+            print(result.stdout)
+            return 1
+        if "MOCK_ROLE=litenode" in result.stdout:
+            print("FAIL: lite node ran without its peer settings")
             print(result.stdout)
             return 1
         if "gyds-fullnode" not in result.stdout:
             print("FAIL: successful fullnode was not included in the summary")
+            print(result.stdout)
+            return 1
+
+        # Without a genesis hash the bootnode waits too; the full node still installs.
+        nohash_script, _, nohash_env = make_fixture(base / "pending-bootnode")
+        nohash_env.pop("GYDS_GENESIS_HASH", None)
+        result = run_case(nohash_script, nohash_env, "--all")
+        if result.returncode != 0 or "MOCK_ROLE=bootnode" in result.stdout or "MOCK_ROLE=full" not in result.stdout:
+            print("FAIL: bootnode without a genesis hash did not wait while the full node installed")
+            print(result.stdout)
+            return 1
+
+        # Only waiting roles selected: nothing to do yet, but not an error.
+        lite_script, _, lite_env = make_fixture(base / "only-lite")
+        result = run_case(lite_script, lite_env, "--litenode")
+        if result.returncode != 0 or "waiting for network settings" not in result.stdout:
+            print("FAIL: a lite-only install without settings was treated as a failure")
             print(result.stdout)
             return 1
 
@@ -132,7 +156,7 @@ def main() -> int:
             print(result.stdout)
             return 1
 
-    print("PASS: source preflight blocks partial installs; ready roles still continue after runtime failures")
+    print("PASS: source preflight blocks partial installs; ready roles continue; roles without settings wait")
     return 0
 
 
