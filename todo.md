@@ -1,6 +1,6 @@
 # ChainCore — Developer TODO
 
-> Last updated: 2026-11-20  
+> Last updated: 2026-12-27  
 > Stack: Vite+React+TS frontend · Express+Drizzle backend · PostgreSQL · Chain ID 198282 · Domain: app.netlifegy.com
 
 ---
@@ -288,3 +288,195 @@ cat drizzle/migrations/XXXX_my_migration.sql | psql "$DATABASE_URL"
 - [x] Clarify that option 4 / `install-all-nodes.sh --all` installs the standard bootnode + fullnode + lite-node bundle, not validator, genesis, or dedicated RPC roles; document the scope in installer prompts and usage comments.
 - [x] Add source preflight checks for required node Go modules and entry points in the master, multi-role, standalone role installers, and admin installer download flow; reject incomplete bundles before package installation or credential creation.
 - [x] Add regression coverage for missing selected sources and verify no child installer or credential setup runs before preflight passes.
+
+---
+
+## 2026-12-27 — GYDSchain GYDSwap — Master Development Roadmap
+
+**Project:** GYDSwap and Bridged USDT  
+**Repository:** https://github.com/hc172808/guardian-chain  
+**Production network:** GYDSchain  
+**Production Chain ID:** 198282  
+**Development approach:** Testnet first  
+**Funding:** Personal wallet  
+**Initial liquidity:** Configurable, awaiting owner approval
+
+### PHASE 1 — Existing Repository Inspection
+
+- [ ] Inspect the complete existing GitHub repository.
+- [ ] Identify the existing GYD contract.
+- [ ] Identify the existing GYDS contract.
+- [ ] Identify existing RPC and wallet integrations.
+- [ ] Identify existing explorer integration.
+- [ ] Identify existing frontend and backend frameworks.
+- [ ] Identify existing deployment tools.
+- [ ] Document existing contract addresses.
+- [ ] Identify dependencies and vulnerabilities.
+- [ ] Do not overwrite working infrastructure.
+- [ ] Create an implementation plan before modifying files.
+
+### PHASE 2 — Network Configuration
+
+- [ ] Configure GYDSchain mainnet Chain ID 198282.
+- [ ] Obtain and configure the separate GYDSchain testnet Chain ID.
+- [ ] Configure testnet RPC.
+- [ ] Configure Sepolia RPC.
+- [ ] Configure network switching.
+- [ ] Configure wallet connection.
+- [ ] Verify chain ID and RPC responses.
+- [ ] Test wallet transactions.
+
+### PHASE 3 — GYDSwap Smart Contracts
+
+- [ ] Integrate audited Uniswap V2 core.
+- [ ] Integrate audited Uniswap V2 periphery.
+- [ ] Deploy Factory.
+- [ ] Deploy Router.
+- [ ] Deploy Pair implementation.
+- [ ] Configure protocol fee settings.
+- [ ] Configure multisig administration.
+- [ ] Configure timelock.
+- [ ] Verify contract source code.
+- [ ] Write unit tests.
+- [ ] Write integration tests.
+
+### PHASE 4 — Bridged USDT Infrastructure
+
+- [ ] Research Ethereum USDT source integration.
+- [ ] Confirm bridge provider supports GYDSchain.
+- [ ] Evaluate Chainlink CCIP and other established providers.
+- [ ] Implement provider-independent bridge interface.
+- [ ] Deploy MockUSDT for testnet.
+- [ ] Deploy simulated source-chain escrow.
+- [ ] Deploy test WrappedUSDT.
+- [ ] Implement authenticated message verification.
+- [ ] Implement replay protection.
+- [ ] Implement rate limiting.
+- [ ] Implement minting and burning restrictions.
+- [ ] Implement deposit tracking.
+- [ ] Implement withdrawal tracking.
+- [ ] Implement bridge reconciliation.
+- [ ] Test failed and delayed transfers.
+- [ ] Test duplicate message attacks.
+- [ ] Document bridge recovery procedures.
+
+IMPORTANT: Do not activate real USDT bridging until a provider confirms GYDSchain support and the complete bridge integration passes independent security review.
+
+### PHASE 5 — Liquidity Pools
+
+- [ ] Create GYD/WrappedUSDT pool.
+- [ ] Test initial pool pricing.
+- [ ] Test liquidity deposits.
+- [ ] Test liquidity withdrawals.
+- [ ] Test LP token accounting.
+- [ ] Test swaps in both directions.
+- [ ] Test slippage protection.
+- [ ] Test price impact.
+- [ ] Test fee accounting.
+- [ ] Create GYD/GYDS pool after approval.
+- [ ] Create GYDS/WrappedUSDT pool after approval.
+- [ ] Implement liquidity monitoring.
+
+Initial liquidity must remain configurable.
+
+AUTO_ADD_LIQUIDITY must default to false.
+
+Never transfer personal wallet funds or create an unapproved liquidity deposit automatically.
+
+### PHASE 6 — Frontend
+
+- [ ] Build GYDSwap homepage.
+- [ ] Build Swap interface.
+- [ ] Build Bridge interface.
+- [ ] Build Liquidity Pools page.
+- [ ] Build Add Liquidity interface.
+- [ ] Build Remove Liquidity interface.
+- [ ] Build My LP Positions.
+- [ ] Build Trading History.
+- [ ] Build Pool Analytics.
+- [ ] Build Token Information pages.
+- [ ] Integrate existing wallet system.
+- [ ] Integrate existing explorer.
+- [ ] Display network and token verification status.
+- [ ] Display bridge transaction status.
+
+### PHASE 7 — Administration
+
+- [ ] Build liquidity administration dashboard.
+- [ ] Display total value locked.
+- [ ] Display pool reserves.
+- [ ] Display trading volume.
+- [ ] Display trading fees.
+- [ ] Display LP provider information.
+- [ ] Display bridge reserves.
+- [ ] Display pending bridge transfers.
+- [ ] Display failed transfers.
+- [ ] Display reserve reconciliation status.
+- [ ] Implement emergency controls.
+- [ ] Implement administrative audit logs.
+
+### PHASE 8 — Security and Auditing
+
+- [ ] Test access control.
+- [ ] Test reentrancy protection.
+- [ ] Test replay protection.
+- [ ] Test bridge rate limits.
+- [ ] Test unauthorized minting.
+- [ ] Test unauthorized withdrawals.
+- [ ] Test malicious token behavior.
+- [ ] Test flash-loan and price manipulation risks.
+- [ ] Test liquidity accounting.
+- [ ] Run static analysis.
+- [ ] Run fuzz testing.
+- [ ] Run invariant testing.
+- [ ] Complete independent smart-contract audits.
+- [ ] Complete bridge security assessment.
+- [ ] Resolve critical and high-severity findings.
+
+### PHASE 9 — Testnet Deployment
+
+- [ ] Deploy simulated bridge.
+- [ ] Deploy GYDSwap Factory.
+- [ ] Deploy Router.
+- [ ] Deploy trading pairs.
+- [ ] Configure test tokens.
+- [ ] Perform simulated bridge deposits.
+- [ ] Perform simulated withdrawals.
+- [ ] Add test liquidity.
+- [ ] Perform test swaps.
+- [ ] Test LP withdrawals.
+- [ ] Verify every contract.
+- [ ] Save addresses in deployments/testnet.json.
+- [ ] Produce a deployment report.
+
+### PHASE 10 — Production Readiness
+
+- [ ] Obtain bridge provider approval.
+- [ ] Complete external audits.
+- [ ] Confirm source-chain USDT contracts.
+- [ ] Confirm bridge backing and redemption.
+- [ ] Configure production multisig.
+- [ ] Configure timelock.
+- [ ] Configure monitoring and alerts.
+- [ ] Review initial liquidity allocation.
+- [ ] Obtain explicit owner approval.
+- [ ] Prepare mainnet deployment.
+- [ ] Deploy in controlled stages.
+- [ ] Verify all production contracts.
+- [ ] Publish addresses and documentation.
+- [ ] Open public trading only after all launch requirements pass.
+
+### DEVELOPMENT RULES
+
+1. Maintain this todo.md throughout development.
+2. Mark completed tasks only after testing.
+3. Record blockers and outstanding decisions.
+4. Never fabricate contract addresses or deployment results.
+5. Never use production private keys in development.
+6. Never use MockUSDT as real USDT.
+7. Never count DEX liquidity as GYD redemption collateral twice.
+8. Never enable unrestricted bridge minting.
+9. Never deploy to mainnet without explicit approval.
+10. Commit changes to Git in logical stages.
+
+**FINAL DELIVERABLE:** A tested, documented, secure GYDSwap exchange with simulated USDT bridging, functioning liquidity pools, wallet integration, administration dashboard and a production integration path for a verified cross-chain bridge.
