@@ -5,7 +5,7 @@ import path from "node:path";
 
 // Hardhat is often run from the contracts directory, while project settings
 // live in the repository-root .env file. Load only missing values and never
-// print them (especially DEPLOYER_PRIVATE_KEY).
+// print them (especially private keys).
 const rootEnvPath = path.resolve(__dirname, "../.env");
 if (fs.existsSync(rootEnvPath)) {
   for (const line of fs.readFileSync(rootEnvPath, "utf8").split(/\r?\n/)) {
@@ -19,6 +19,13 @@ if (fs.existsSync(rootEnvPath)) {
   }
 }
 
+function accountsFrom(key: string): string[] {
+  const value = process.env[key]?.trim();
+  return value ? [value] : [];
+}
+
+// Testnets use their own key so the production deployer key is never loaded
+// for development work (roadmap rule 5). RPC URLs come from env only.
 const config: HardhatUserConfig = {
   solidity: {
     version: "0.8.20",
@@ -36,10 +43,20 @@ const config: HardhatUserConfig = {
       url: "http://127.0.0.1:8545",
       chainId: 198282,
     },
+    gydstestnet: {
+      url: process.env.GYDS_TESTNET_RPC_URL || "https://testnet-rpc.netlifegy.com",
+      chainId: 198281,
+      accounts: accountsFrom("TESTNET_DEPLOYER_PRIVATE_KEY"),
+    },
+    sepolia: {
+      url: process.env.SEPOLIA_RPC_URL || "https://ethereum-sepolia-rpc.publicnode.com",
+      chainId: 11155111,
+      accounts: accountsFrom("TESTNET_DEPLOYER_PRIVATE_KEY"),
+    },
     gydschain: {
       url: process.env.GYDS_LOCAL_RPC_URL || process.env.GYDS_RPC_URL || "http://127.0.0.1:8545",
       chainId: 198282,
-      accounts: process.env.DEPLOYER_PRIVATE_KEY ? [process.env.DEPLOYER_PRIVATE_KEY] : [],
+      accounts: accountsFrom("DEPLOYER_PRIVATE_KEY"),
     },
   },
   gasReporter: {
