@@ -306,49 +306,61 @@ cat drizzle/migrations/XXXX_my_migration.sql | psql "$DATABASE_URL"
 Inspection was read-only (GitHub API, 2026-12-27). Nothing was compiled, run, or deployed.
 
 - [x] Inspect the complete existing GitHub repository. — Reviewed root, `contracts/`, `src/config/`, `src/lib/`, `server/`. Findings below.
-- [!] Identify the existing GYD contract. — **No GYD Solidity contract exists in the repo.** `src/config/contracts.ts` has `GYD: 0x000…000`; `contracts/scripts/deploy.ts` expects a real one via `GYDS_GYD_TOKEN_ADDRESS`. Blocker: owner must supply the real GYD contract address (or decide GYD must be deployed).
+- [x] Identify the existing GYD contract. — **No GYD Solidity contract exists in the repo.** `src/config/contracts.ts` has `GYD: 0x000…000`. Resolved by decision D2: a new GYD token contract will be written and deployed to testnet first.
 - [x] Identify the existing GYDS contract. — GYDS is the **native coin** (not ERC-20). `contracts/WGYDS.sol` wraps it. `contracts/token-source/GydsToken.sol` is a generic fixed-supply GRC-20 template, not GYDS.
 - [x] Identify existing RPC and wallet integrations. — `src/config/network.ts`: mainnet 198282 / testnet 198281 / devnet 198283, same-origin `/api/rpc?network=` proxy, backups rpc2/rpc3, EIP-6963 + MetaMask/Trust/Phantom discovery, `wallet_addEthereumChain` with chain-ID pre-check, `switchToNetwork()`. Server side: `server/chainRpc.ts`, `server/rpcIdentity.ts`, `server/walletChallenge.ts`.
 - [x] Identify existing explorer integration. — `explorer.netlifegy.com`, `testnet-explorer.netlifegy.com`, `devnet-explorer.netlifegy.com`; in-app Explorer reads `network_snapshots` (cron). Real data blocked on RPC (see 2026-12-08).
 - [x] Identify existing frontend and backend frameworks. — Vite 7 + React 18 + react-router 6 + ethers 6; Express 5 + Passport + Drizzle/PostgreSQL; contracts on Hardhat 2.29 + Solidity 0.8.20 + OpenZeppelin 5.
-- [x] Identify existing deployment tools. — `contracts/scripts/deploy.ts` (dry-run by default, requires `CONFIRM_GYDS_MAINNET_DEPLOYMENT=true`, writes addresses to root `.env`). **It refuses any chain other than 198282 — there is no testnet deploy path.** Hardhat config has only `hardhat`, `localhost`, `gydschain` (mainnet) networks. Server deploy: `public/scripts/deploy-dashboard.sh`, `setup-server.sh`, PM2.
-- [x] Document existing contract addresses. — **All addresses are `0x000…000` placeholders** for mainnet and testnet (WGYDS, Factory, Router, Farm, Pairs, USDT, GYD, USDC, WBTC, WETH). No GydsSwap contract has been deployed. No `deployments/` folder exists. `INIT_CODE_HASH` in `src/config/contracts.ts` is unverified.
+- [x] Identify existing deployment tools. — `contracts/scripts/deploy.ts` (dry-run by default, requires `CONFIRM_GYDS_MAINNET_DEPLOYMENT=true`, writes addresses to root `.env`). It refused any chain other than 198282 (fixed in Phase 2, see below). Server deploy: `public/scripts/deploy-dashboard.sh`, `setup-server.sh`, PM2.
+- [x] Document existing contract addresses. — **All addresses are `0x000…000` placeholders** for mainnet and testnet (WGYDS, Factory, Router, Farm, Pairs, USDT, GYD, USDC, WBTC, WETH). No GydsSwap contract has been deployed. `INIT_CODE_HASH` in `src/config/contracts.ts` is unverified.
 - [!] Identify dependencies and vulnerabilities. — `npm audit` / static analysis could not be run (no build environment here). Issues seen by inspection:
   - **Root `.env`, `.env1` and `gyds-config.env` are tracked in Git.** If they contain real secrets, rotate them and remove them from Git history.
   - `README.md` publishes the default founder username and password — change it on every server.
   - `hardhat`, `solc`, `@nomicfoundation/hardhat-toolbox` are in the frontend `dependencies` (should be dev/contracts-only).
   - Existing swap contracts are **custom** (`GydsSwapPair/Factory/Router/Farm/GLPToken`), not audited Uniswap V2 code. Factory adds a custom $10,000 market-cap TWAP launch gate. `feeToSetter` is a single EOA (no multisig/timelock).
   - Several `vite.config.ts.timestamp-*.mjs` build leftovers are committed.
-- [x] Do not overwrite working infrastructure. — Standing rule. Existing contracts, deploy script, and network config will be extended, not replaced, unless the owner decides otherwise (see Decision D1).
+- [x] Do not overwrite working infrastructure. — Standing rule. Legacy contracts and deploy script are kept; new work goes in new folders.
 - [x] Create an implementation plan before modifying files. — See "Implementation plan" below.
 
-#### Open decisions (owner)
-- **D1 — AMM codebase:** (a) keep and harden the existing custom GydsSwap contracts, or (b) replace them with an unmodified audited Uniswap V2 core/periphery fork (Solidity 0.5/0.6, GPL-3.0). Phase 3 says "audited Uniswap V2"; the current code is not that. Recommended: (b) for core + periphery, keeping WGYDS; drop or separately audit the market-cap gate and Farm.
-- **D2 — GYD token:** provide the real GYD contract address on mainnet/testnet, or approve deploying a GYD token contract.
-- **D3 — Testnet chain ID:** confirm 198281 is the live testnet and that `testnet-rpc.netlifegy.com` will be reachable.
-- **D4 — Admin keys:** multisig signer set and threshold, and timelock delay.
+#### Decisions (owner)
+- **D1 — AMM codebase: DECIDED 2026-12-27 →** use unmodified Uniswap V2 core + periphery, keeping the existing `WGYDS`. The custom `GydsSwap*` contracts become legacy (kept, not deployed going forward). The $10,000 market-cap gate and Farm are not part of the new exchange unless separately reviewed.
+- **D2 — GYD token: DECIDED 2026-12-27 →** write and deploy a new GYD token contract, testnet (198281) first. Mainnet only after explicit owner approval.
+- **D3 — Testnet chain ID (open):** confirm 198281 is the live testnet and that `testnet-rpc.netlifegy.com` is reachable. Check with `npm run check:testnet` in `contracts/`.
+- **D4 — Admin keys (open):** multisig signer set and threshold, and timelock delay.
 
 #### Blockers
 - `rpc.netlifegy.com` returned Cloudflare 502 on 2026-12-08; testnet RPC not yet verified. No on-chain task can be tested until a node is reachable.
 - Compile/test/deploy must run on the owner's machine or server; results must be pasted back before tasks are marked done.
 
 #### Implementation plan (Phases 2–6)
-1. **Phase 2:** add `gydstestnet` (198281) and `sepolia` networks to `contracts/hardhat.config.ts` (RPC URLs and keys from env only); make `deploy.ts` network-aware (testnet default, mainnet still needs explicit confirmation); write addresses to `deployments/<network>.json` instead of `.env`; add a read-only `scripts/check-network.ts` that verifies `eth_chainId`/`net_version`.
-2. **Phase 3:** after D1, add contracts in `contracts/gydswap-v2/` with their own Hardhat config so legacy code is untouched; compute and record the real `INIT_CODE_HASH`; `feeToSetter` set to a multisig behind a timelock; unit + integration tests.
-3. **Phase 4:** `contracts/bridge/`: `IBridgeAdapter` interface, `MockUSDT` (testnet-only, name clearly marked), `SourceEscrowSim`, `WrappedUSDT` (mint/burn restricted to bridge role), message nonce replay protection, per-window rate limits, deposit/withdrawal events, reconciliation view. Real bridging stays disabled.
-4. **Phase 5:** pool-creation script with `AUTO_ADD_LIQUIDITY=false` default and amounts read from config; never moves funds without explicit confirmation.
-5. **Phase 6:** extend the existing DeFi page (`src/components/defi/`) to read `deployments/<network>.json` addresses and the existing wallet/network modules.
+1. **Phase 2:** add `gydstestnet` (198281) and `sepolia` networks to `contracts/hardhat.config.ts` (RPC URLs and keys from env only); make `deploy.ts` network-aware (testnet default, mainnet still needs explicit confirmation); write addresses to `deployments/<network>.json`; add a read-only `scripts/check-network.ts` that verifies `eth_chainId`/`net_version`. **Code committed 2026-12-27 (68a8e0f), awaiting owner test run.**
+2. **GYD token (D2):** OpenZeppelin ERC-20 with role-restricted minting and a hard supply cap; unit tests; testnet deploy script. GYD is never counted as backed by DEX liquidity (rule 7).
+3. **Phase 3:** add unmodified Uniswap V2 core/periphery in `contracts/gydswap-v2/` with its own Hardhat config so legacy code is untouched; wire to `WGYDS`; compute and record the real `INIT_CODE_HASH`; `feeToSetter` set to a multisig behind a timelock (needs D4); unit + integration tests.
+4. **Phase 4:** `contracts/bridge/`: `IBridgeAdapter` interface, `MockUSDT` (testnet-only, name clearly marked), `SourceEscrowSim`, `WrappedUSDT` (mint/burn restricted to bridge role), message nonce replay protection, per-window rate limits, deposit/withdrawal events, reconciliation view. Real bridging stays disabled.
+5. **Phase 5:** pool-creation script with `AUTO_ADD_LIQUIDITY=false` default and amounts read from config; never moves funds without explicit confirmation.
+6. **Phase 6:** extend the existing DeFi page (`src/components/defi/`) to read `deployments/<network>.json` addresses and the existing wallet/network modules.
 
 ### PHASE 2 — Network Configuration
 
-- [ ] Configure GYDSchain mainnet Chain ID 198282.
-- [ ] Obtain and configure the separate GYDSchain testnet Chain ID.
-- [ ] Configure testnet RPC.
-- [ ] Configure Sepolia RPC.
-- [ ] Configure network switching.
-- [ ] Configure wallet connection.
-- [ ] Verify chain ID and RPC responses.
-- [ ] Test wallet transactions.
+Code committed 2026-12-27 (commit 68a8e0f). Items stay `[ ]` until the owner runs the checks below and pastes the output.
+
+- [ ] Configure GYDSchain mainnet Chain ID 198282. — `gydschain` network (198282) kept; mainnet key `DEPLOYER_PRIVATE_KEY` loaded only for this network. Awaiting test.
+- [ ] Obtain and configure the separate GYDSchain testnet Chain ID. — `gydstestnet` network added with chain 198281 (pending D3 confirmation).
+- [ ] Configure testnet RPC. — `GYDS_TESTNET_RPC_URL` (default `https://testnet-rpc.netlifegy.com`), key `TESTNET_DEPLOYER_PRIVATE_KEY`. Awaiting `npm run check:testnet`.
+- [ ] Configure Sepolia RPC. — `sepolia` network (11155111), `SEPOLIA_RPC_URL`. Awaiting `npm run check:sepolia`.
+- [ ] Configure network switching. — Frontend `src/config/network.ts` already supports mainnet/testnet switching; deploy scripts now pick the network via `--network` and refuse a mismatched chain ID (`scripts/lib/networks.ts`).
+- [ ] Configure wallet connection. — Existing frontend wallet discovery is unchanged; to be verified against the testnet once reachable.
+- [ ] Verify chain ID and RPC responses. — `scripts/check-network.ts` (read-only). Awaiting output.
+- [ ] Test wallet transactions. — Blocked until the testnet RPC is reachable and a funded testnet-only wallet exists.
+
+**Owner test commands (run in `contracts/`):**
+```bash
+npm install
+npx hardhat compile
+npm run test:networks      # guard unit tests, no network needed
+npm run check:testnet      # read-only
+npm run check:sepolia      # read-only
+```
 
 ### PHASE 3 — GYDSwap Smart Contracts
 
