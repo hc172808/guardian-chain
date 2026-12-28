@@ -97,6 +97,13 @@ Change this after first login.
 
 > All optional vars can be set without restarting the app manually — use **Admin → Server Config** and click **Save & Apply**. The panel writes to both `.env` and `gyds-config.env` and triggers a PM2 restart automatically in production.
 
+### Remote nodes with `gyds-explorer` `node-setup.sh` (optional for localhost)
+
+- Set **Node scripts source** (or `GYDS_NODE_SCRIPTS_URL`) to `hc172808/gyds-explorer` and choose **Remote server** in Admin → Node Installer. The generated command runs `node-setup.sh` with `NODE_TYPE=main|full|lite|rpc|boost|validator` from your repository.
+- For the dashboard to probe a remote node, keep **Expose RPC publicly for dashboard monitoring** on (adds `PUBLIC_RPC=yes`, opening RPC 8545 / WS 8546 in UFW). Also allow 8545/8546 in the cloud provider firewall. `node-setup.sh` keeps main/genesis and validator RPC on `127.0.0.1` only.
+- After the node is running, use **Admin → Nodes → Add Node by URL** with `http://SERVER_IP:8545` (or its HTTPS proxy URL). Remote registration defaults to RPC port 8545 when `node-setup.sh` is selected.
+- For a node on the dashboard server choose **This server (localhost)**. Bundled guardian-chain installers are used by default; enable **Use node-setup.sh for this localhost node (optional)** to use `gyds-explorer` instead (RPC 8545, reachable at `127.0.0.1:8545`).
+
 ## Shared Config File
 
 `gyds-config.env` is written alongside `.env` whenever you save via Admin → Server Config or run `deploy-dashboard.sh`. All node install scripts source it automatically:
