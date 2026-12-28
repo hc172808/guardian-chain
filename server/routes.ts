@@ -489,6 +489,21 @@ async function probeNodeRpcWithLocalFallback(rpcUrl: string, host?: string | nul
     : direct;
 }
 
+function normalizeVpnIp(value: unknown): string | null | undefined {
+  if (value == null) return null;
+  const raw = String(value).trim();
+  if (!raw) return null;
+  const parts = raw.split(".");
+  if (parts.length !== 4 || parts.some((part) => !/^\d{1,3}$/.test(part) || Number(part) > 255)) {
+    return undefined;
+  }
+  return parts.map((part) => String(Number(part))).join(".");
+}
+
+function isWireGuardTunnelIp(value: string | null): value is string {
+  return Boolean(value && /^10\.0\.0\.(?:[2-9]|[1-9]\d|1\d\d|2[0-4]\d|25[0-3])$/.test(value));
+}
+
 function normalizeNodeTypeAlias(nodeType: string): string {
   const value = String(nodeType || "").trim().toLowerCase();
   switch (value) {
@@ -963,6 +978,13 @@ export function registerRoutes(expressApp: Express) {
       });
     }
     const { host, port, rpcUrl: normalizedRpcUrl } = parsedTarget;
+    const vpnIp = normalizeVpnIp(req.body?.vpnIp ?? req.body?.vpn_ip ?? null);
+    if (vpnIp === undefined) {
+      return res.status(400).json({
+        ok: false,
+        error: 'VPN IP must be a valid IPv4 address (for example 10.0.0.4), or leave it blank.',
+      });
+    }
 
     const isLoopback = isLoopbackNodeHost(host);
 
@@ -982,6 +1004,7 @@ export function registerRoutes(expressApp: Express) {
         ipAddress: host,
         rpcPort: port,
         rpcUrl: normalizedRpcUrl,
+        vpnIp,
         wireguardPublicKey: registeredWireguardKey,
         userId: user.id,
         isApproved: true,
@@ -1060,6 +1083,8 @@ export function registerRoutes(expressApp: Express) {
       res.json({
         id: r.id, userId: r.user_id, nodeType: r.node_type,
         ipAddress: r.ip_address, hostname: r.hostname, rpcPort: r.rpc_port,
+        rpcUrl: r.rpc_url ?? null,
+        vpnIp: r.vpn_ip ?? null,
         wireguardPublicKey: r.wireguard_public_key,
         isOnline: r.is_online, isApproved: r.is_approved, isSynced: r.is_synced,
         lastBlockHeight: r.last_block_height, peerCount: r.peer_count,
@@ -1160,6 +1185,10 @@ export function registerRoutes(expressApp: Express) {
     const host = parsedTarget?.host ?? null;
     const port = parsedTarget?.port ?? rpcPort;
     const rpcUrl = parsedTarget?.rpcUrl ?? null;
+    const vpnIp = normalizeVpnIp(b.vpnIp ?? b.vpn_ip ?? null);
+    if (vpnIp === undefined) {
+      return { error: "VPN IP must be a valid IPv4 address (for example 10.0.0.4), or leave it blank." } as const;
+    }
     const hostname = host;
     const ipAddress = host;
     const isLoopback = Boolean(host && isLoopbackNodeHost(host));
@@ -1175,6 +1204,7 @@ export function registerRoutes(expressApp: Express) {
       ipAddress,
       rpcPort: port,
       rpcUrl,
+      vpnIp,
       network,
       wireguardPublicKey: isLoopback
         ? `LOCAL:${port}`
@@ -1218,9 +1248,18 @@ export function registerRoutes(expressApp: Express) {
   });
 
   app.patch("/api/nodes/:id", requireAdmin, async (req, res) => {
-    const row = await storage.updateNode(req.params.id, req.body);
+    const updates: Record<string, any> = { ...(req.body ?? {}) };
+    if ("vpnIp" in updates || "vpn_ip" in updates) {
+      const vpnIp = normalizeVpnIp(updates.vpnIp ?? updates.vpn_ip);
+      if (vpnIp === undefined) {
+        return res.status(400).json({ error: "VPN IP must be a valid IPv4 address (for example 10.0.0.4), or leave it blank." });
+      }
+      updates.vpnIp = vpnIp;
+      delete updates.vpn_ip;
+    }
+    const row = await storage.updateNode(req.params.id, updates);
     res.json(row);
-    if (req.body.isApproved === true) {
+    if (updates.isApproved === true) {
       broadcastActivity({ type: 'node_approved', title: 'Node Approved', detail: `Node ${req.params.id.slice(0, 8)}… approved`, user: (req.user as any)?.username });
     }
   });
@@ -8812,35 +8851,55 @@ export function registerRoutes(expressApp: Express) {
   app.post("/api/admin/wireguard/sync", requireAdmin, async (_req, res) => {
     try {
       const { rows } = await pgPool.query(
-        `SELECT id, hostname, node_type, ip_address, wireguard_public_key
+        `SELECT id, hostname, node_type, ip_address, vpn_ip, wireguard_public_key
          FROM node_installations
          WHERE is_approved=true
            AND wireguard_public_key IS NOT NULL
            AND wireguard_public_key NOT LIKE 'LOCAL:%'
          ORDER BY created_at ASC, id ASC`,
       );
+      // Only sync nodes where the operator explicitly set a VPN IP (or used an
+      // address inside the WireGuard subnet as the node's RPC host). Never
+      // invent or auto-allocate a VPN IP for other nodes.
       const usedIps = new Set<string>();
-      let nextOctet = 2;
-      const peers = rows.map((row: any) => {
-        const savedIp = String(row.ip_address ?? "").trim();
-        let tunnelIp = /^10\.0\.0\.(?:[2-9]|[1-9]\d|1\d\d|2[0-4]\d|25[0-3])$/.test(savedIp)
-          && !usedIps.has(savedIp)
-          ? savedIp
-          : "";
-        while (!tunnelIp && nextOctet <= 253) {
-          const candidate = `10.0.0.${nextOctet++}`;
-          if (!usedIps.has(candidate)) tunnelIp = candidate;
+      const peers: Array<{ publicKey: string; tunnelIp: string; name: string }> = [];
+      const skipped: Array<{ name: string; reason: string }> = [];
+      for (const row of rows as any[]) {
+        const name = String(row.hostname || row.node_type || row.id);
+        const explicitVpnIp = normalizeVpnIp(row.vpn_ip) ?? null;
+        const rpcHostIp = normalizeVpnIp(row.ip_address) ?? null;
+        const tunnelIp = explicitVpnIp || (isWireGuardTunnelIp(rpcHostIp) ? rpcHostIp : null);
+        if (!tunnelIp) {
+          skipped.push({ name, reason: "no VPN IP set on the node" });
+          continue;
         }
-        if (!tunnelIp) throw new Error("No unused WireGuard tunnel IP remains in the 10.0.0.0/24 subnet.");
+        if (!isWireGuardTunnelIp(tunnelIp)) {
+          skipped.push({ name, reason: "VPN IP must be an address from 10.0.0.2 to 10.0.0.253" });
+          continue;
+        }
+        if (usedIps.has(tunnelIp)) {
+          skipped.push({ name, reason: `VPN IP ${tunnelIp} is already used by another node` });
+          continue;
+        }
         usedIps.add(tunnelIp);
-        return {
-          publicKey: row.wireguard_public_key,
-          tunnelIp,
-          name: row.hostname || row.node_type || String(row.id),
-        };
-      });
+        peers.push({ publicKey: row.wireguard_public_key, tunnelIp, name });
+      }
+      if (!peers.length) {
+        return res.json({
+          ok: true,
+          applied: 0,
+          peers: [],
+          skipped,
+          message: "No nodes have a VPN IP set. Add a VPN IP to a node only if you want it included in WireGuard sync.",
+        });
+      }
       const result = await syncRemoteWireGuardPeers(peers);
-      res.json({ ok: true, ...result });
+      res.json({
+        ok: true,
+        ...result,
+        peers: peers.map(({ name, tunnelIp }) => ({ name, tunnelIp })),
+        skipped,
+      });
     } catch (e: any) {
       res.status(502).json({ ok: false, error: e.message });
     }

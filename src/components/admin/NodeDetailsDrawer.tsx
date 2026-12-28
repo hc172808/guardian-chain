@@ -28,6 +28,8 @@ interface NodeDetails {
   ipAddress: string | null;
   hostname: string | null;
   rpcPort: number | null;
+  rpcUrl?: string | null;
+  vpnIp?: string | null;
   wireguardPublicKey: string | null;
   isOnline: boolean;
   isApproved: boolean;
@@ -68,6 +70,8 @@ export function NodeDetailsDrawer({ nodeId, vpnTunnelIp, isMain, onClose }: Prop
   const [storageGbDraft, setStorageGbDraft] = useState('');
   const [editingWireguardKey, setEditingWireguardKey] = useState(false);
   const [wireguardKeyDraft, setWireguardKeyDraft] = useState('');
+  const [editingVpnIp, setEditingVpnIp] = useState(false);
+  const [vpnIpDraft, setVpnIpDraft] = useState('');
 
   const load = useCallback(async () => {
     if (!nodeId) return;
@@ -171,13 +175,37 @@ export function NodeDetailsDrawer({ nodeId, vpnTunnelIp, isMain, onClose }: Prop
     } finally { setPinging(false); }
   };
 
+  const handleSaveVpnIp = async (value: string | null) => {
+    if (!nodeId) return;
+    const trimmed = (value ?? '').trim();
+    try {
+      const res = await fetch(`/api/nodes/${nodeId}`, {
+        method: 'PATCH',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ vpnIp: trimmed || null }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error ?? await res.text());
+      toast({ title: trimmed ? 'VPN IP saved' : 'VPN IP cleared' });
+      setEditingVpnIp(false);
+      setVpnIpDraft('');
+      await load();
+    } catch (e: any) {
+      toast({ title: 'Failed to save VPN IP', description: e.message, variant: 'destructive' });
+    }
+  };
+
   const host = node?.ipAddress || node?.hostname;
   const rpcPort = node?.rpcPort || 8545;
-  const rpcUrl = host ? `http://${host}:${rpcPort}` : null;
+  const rpcUrl = node?.rpcUrl || (host ? `http://${host}:${rpcPort}` : null);
   const isLocalNode = node?.wireguardPublicKey?.startsWith('LOCAL:');
+  const effectiveVpnTunnelIp = (typeof node?.vpnIp === 'string' && node.vpnIp.trim())
+    ? node.vpnIp.trim()
+    : vpnTunnelIp;
 
-  const wgPeerConfig = node && vpnTunnelIp && node.wireguardPublicKey && !isLocalNode
-    ? `[Peer]\nPublicKey = ${node.wireguardPublicKey}\nAllowedIPs = ${vpnTunnelIp}/32`
+  const wgPeerConfig = node && effectiveVpnTunnelIp && node.wireguardPublicKey && !isLocalNode
+    ? `[Peer]\nPublicKey = ${node.wireguardPublicKey}\nAllowedIPs = ${effectiveVpnTunnelIp}/32`
     : null;
 
   const latencyData = history.map(h => ({
@@ -254,10 +282,10 @@ export function NodeDetailsDrawer({ nodeId, vpnTunnelIp, isMain, onClose }: Prop
                 )}
                 <span className="text-muted-foreground">RPC Port</span>
                 <span className="font-mono text-xs">{rpcPort}</span>
-                {vpnTunnelIp && (
+                {effectiveVpnTunnelIp && (
                   <>
                     <span className="text-muted-foreground flex items-center gap-1"><Network className="h-3 w-3" /> VPN IP</span>
-                    <span className="font-mono text-xs text-primary">{vpnTunnelIp}</span>
+                    <span className="font-mono text-xs text-primary">{effectiveVpnTunnelIp}</span>
                   </>
                 )}
                 {node.lastBlockHeight != null && (
@@ -525,7 +553,7 @@ export function NodeDetailsDrawer({ nodeId, vpnTunnelIp, isMain, onClose }: Prop
                 <pre className="text-xs font-mono bg-background/60 rounded p-3 text-primary/80 whitespace-pre-wrap break-all">
                   {wgPeerConfig}
                 </pre>
-                {vpnTunnelIp && (
+                {effectiveVpnTunnelIp && (
                   <p className="text-xs text-muted-foreground mt-2">
                     Add this block to your server's <code className="text-primary">wg0.conf</code> then run <code className="text-primary">wg addconf wg0 &lt;(wg-quick strip wg0)</code>
                   </p>
@@ -551,9 +579,56 @@ export function NodeDetailsDrawer({ nodeId, vpnTunnelIp, isMain, onClose }: Prop
               </GlassCard>
             )}
 
+            {/* Optional VPN IP — only what the operator enters, never auto-assigned */}
+            {!isLocalNode && (
+              <GlassCard className="p-4 mb-4" data-testid="card-node-vpn-ip">
+                <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wider mb-2 flex items-center gap-1">
+                  <Network className="h-3.5 w-3.5" /> VPN IP (optional)
+                </p>
+                <p className="text-xs text-muted-foreground mb-3">
+                  Only set this when you use WireGuard for this node. Nothing is assigned or changed automatically.
+                </p>
+                {editingVpnIp ? (
+                  <div className="space-y-2">
+                    <Input
+                      value={vpnIpDraft}
+                      onChange={e => setVpnIpDraft(e.target.value)}
+                      placeholder="e.g. 10.0.0.4 (leave blank to clear)"
+                      className="font-mono text-xs"
+                      autoFocus
+                    />
+                    <div className="flex gap-2">
+                      <Button size="sm" onClick={() => handleSaveVpnIp(vpnIpDraft)}>Save VPN IP</Button>
+                      <Button size="sm" variant="ghost" onClick={() => setEditingVpnIp(false)}>Cancel</Button>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="flex items-center justify-between gap-3">
+                    <code className="text-xs font-mono bg-background/60 rounded px-2 py-1">
+                      {effectiveVpnTunnelIp || 'Not set'}
+                    </code>
+                    <div className="flex gap-1.5">
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={() => { setVpnIpDraft(effectiveVpnTunnelIp || ''); setEditingVpnIp(true); }}
+                      >
+                        {effectiveVpnTunnelIp ? 'Change' : 'Set VPN IP'}
+                      </Button>
+                      {effectiveVpnTunnelIp && (
+                        <Button size="sm" variant="ghost" onClick={() => handleSaveVpnIp(null)}>
+                          Clear
+                        </Button>
+                      )}
+                    </div>
+                  </div>
+                )}
+              </GlassCard>
+            )}
+
             {history.length === 0 && (
               <p className="text-xs text-muted-foreground text-center py-4">
-                No ping history yet — click "Ping Now" or wait for the auto-pinger (every 5 min)
+                No ping history yet — click "Ping Now" or wait for the auto-pinger (every 2 min)
               </p>
             )}
           </>

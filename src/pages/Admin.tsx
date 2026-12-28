@@ -174,6 +174,8 @@ interface NodeInstallation {
   ipAddress: string | null;
   hostname: string | null;
   rpcPort: number | null;
+  rpcUrl?: string | null;
+  vpnIp?: string | null;
   wireguardPublicKey: string | null;
   isSynced: boolean;
   isApproved: boolean;
@@ -884,6 +886,7 @@ const AdminContent = () => {
   const [addNodeUrl, setAddNodeUrl] = useState('');
   const [addNodeType, setAddNodeType] = useState('rpcnode');
   const [addNodeWireguardKey, setAddNodeWireguardKey] = useState('');
+  const [addNodeVpnIp, setAddNodeVpnIp] = useState('');
   const [addingNode, setAddingNode] = useState(false);
   const [serverIp, setServerIp] = useState<string | null>(null);
 
@@ -994,6 +997,7 @@ const AdminContent = () => {
           url: addNodeUrl.trim(),
           nodeType: addNodeType,
           wireguardPublicKey: addNodeWireguardKey.trim() || undefined,
+          vpnIp: addNodeVpnIp.trim() || undefined,
         }),
       });
       const data = await res.json();
@@ -1014,6 +1018,7 @@ const AdminContent = () => {
       }
       setAddNodeUrl('');
       setAddNodeWireguardKey('');
+      setAddNodeVpnIp('');
       setShowAddNodeForm(false);
       fetchData();
     } catch (e: any) {
@@ -1363,6 +1368,18 @@ const AdminContent = () => {
                       Your server key belongs in WireGuard Server Configuration. Each node needs its own public key.
                     </p>
                   </div>
+                  <div>
+                    <Label className="text-xs mb-1 block">VPN IP (optional)</Label>
+                    <Input
+                      value={addNodeVpnIp}
+                      onChange={e => setAddNodeVpnIp(e.target.value)}
+                      placeholder="e.g. 10.0.0.4 — leave blank if you do not use WireGuard"
+                      className="font-mono text-sm h-9"
+                    />
+                    <p className="text-[11px] text-muted-foreground mt-1">
+                      Only saved when you enter it. The dashboard never assigns or changes a VPN IP automatically.
+                    </p>
+                  </div>
 
                   {/* Preview of resolved URL */}
                   {addNodeUrl && (
@@ -1423,19 +1440,15 @@ const AdminContent = () => {
               const localRpcUrl = localPort ? `http://127.0.0.1:${localPort}` : null;
               const isMain = node.id === mainNodeId;
               const isPinging = pingingNodes.has(node.id);
-              // Keep detected peers on their actual VPN address; use the ordered
-              // assignment only for older registrations without a tunnel IP.
-              const approvedNonLocal = nodes
-                .filter(n => n.isApproved && !n.wireguardPublicKey?.startsWith('LOCAL:'))
-                .sort((a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime() || a.id.localeCompare(b.id));
-              const vpnIndex = approvedNonLocal.findIndex(n => n.id === node.id);
-              const savedTunnelIp = typeof node.ipAddress === 'string'
+              // Show only the VPN IP the operator entered (or an RPC host that
+              // is itself an address inside the WireGuard subnet). Never
+              // synthesize one from the node order.
+              const enteredVpnIp = typeof node.vpnIp === 'string' && node.vpnIp.trim() ? node.vpnIp.trim() : null;
+              const rpcHostInVpnSubnet = !isLocalNode && typeof node.ipAddress === 'string'
                 && /^10\.0\.0\.(?:[2-9]|[1-9]\d|1\d\d|2[0-4]\d|25[0-3])$/.test(node.ipAddress)
                 ? node.ipAddress
                 : null;
-              const vpnTunnelIp = !isLocalNode && node.isApproved && vpnIndex >= 0
-                ? savedTunnelIp || `10.0.0.${vpnIndex + 2}`
-                : null;
+              const vpnTunnelIp = enteredVpnIp || rpcHostInVpnSubnet;
               const displayHost = node.ipAddress || node.hostname;
               const rpcPort = node.rpcPort || 8545;
               return (
@@ -1658,16 +1671,15 @@ const AdminContent = () => {
           <NodeDetailsDrawer
             nodeId={selectedNodeId}
             vpnTunnelIp={(() => {
-              const approvedNonLocal = nodes
-                .filter(n => n.isApproved && !n.wireguardPublicKey?.startsWith('LOCAL:'))
-                .sort((a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime() || a.id.localeCompare(b.id));
-              const idx = approvedNonLocal.findIndex(n => n.id === selectedNodeId);
-              const node = approvedNonLocal[idx];
-              const savedIp = typeof node?.ipAddress === 'string'
-                && /^10\.0\.0\.(?:[2-9]|[1-9]\d|1\d\d|2[0-4]\d|25[0-3])$/.test(node.ipAddress)
-                ? node.ipAddress
-                : null;
-              return idx >= 0 ? savedIp || `10.0.0.${idx + 2}` : null;
+              const node = nodes.find(n => n.id === selectedNodeId);
+              if (!node) return null;
+              if (typeof node.vpnIp === 'string' && node.vpnIp.trim()) return node.vpnIp.trim();
+              if (!node.wireguardPublicKey?.startsWith('LOCAL:')
+                && typeof node.ipAddress === 'string'
+                && /^10\.0\.0\.(?:[2-9]|[1-9]\d|1\d\d|2[0-4]\d|25[0-3])$/.test(node.ipAddress)) {
+                return node.ipAddress;
+              }
+              return null;
             })()}
             isMain={selectedNodeId === mainNodeId}
             onClose={() => setSelectedNodeId(null)}

@@ -103,6 +103,7 @@ Change this after first login.
 - For the dashboard to probe a remote node, keep **Expose RPC publicly for dashboard monitoring** on (adds `PUBLIC_RPC=yes`, opening RPC 8545 / WS 8546 in UFW). Also allow 8545/8546 in the cloud provider firewall. `node-setup.sh` keeps main/genesis and validator RPC on `127.0.0.1` only.
 - After the node is running, use **Admin → Nodes → Add Node by URL** with `http://SERVER_IP:8545` (or its HTTPS proxy URL). Remote registration defaults to RPC port 8545 when `node-setup.sh` is selected.
 - For a node on the dashboard server choose **This server (localhost)**. Bundled guardian-chain installers are used by default; enable **Use node-setup.sh for this localhost node (optional)** to use `gyds-explorer` instead (RPC 8545, reachable at `127.0.0.1:8545`).
+- **Node IPs are stored exactly as entered.** The dashboard never assigns, increments, or rewrites a node IP or VPN IP. If you use WireGuard, optionally enter a **VPN IP** in Add Node by URL, the Node Installer registration form, or Node Details (for example `10.0.0.4`). Leave it blank to keep the node without any VPN IP; WireGuard sync then skips that node instead of inventing a `10.0.0.x` address.
 
 ## Shared Config File
 

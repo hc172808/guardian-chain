@@ -251,6 +251,7 @@ export function NodeInstaller() {
   const [nodeHostname, setNodeHostname]   = useState('');
   const [nodeRpcPort, setNodeRpcPort]     = useState('');
   const [nodeWgKey, setNodeWgKey]         = useState('');
+  const [nodeVpnIp, setNodeVpnIp]         = useState('');
   const [installTarget, setInstallTarget] = useState<'remote' | 'localhost'>('remote');
   const [useNodeSetupRemote, setUseNodeSetupRemote] = useState(true);
   const [useNodeSetupLocal, setUseNodeSetupLocal]   = useState(false);
@@ -392,6 +393,7 @@ export function NodeInstaller() {
             ipAddress: nodeIp.trim() || null,
             hostname: nodeHostname.trim() || null,
             rpcPort,
+            vpnIp: nodeVpnIp.trim() || null,
             wireguardPublicKey: nodeWgKey.trim() || null,
             enableMining,
             blockTime: parseInt(blockTime) || 120,
@@ -743,6 +745,18 @@ export function NodeInstaller() {
                 bundled guardian-chain nodes use fullnode 8545, rpc/validator/boost 8547, genesis 8544, lite 8549.
                 The dashboard probes the URL immediately; if unavailable, check <code>PUBLIC_RPC=yes</code> and the cloud firewall (8545/8546).
               </p>
+              <div className="space-y-1.5">
+                <Label className="text-xs">VPN IP (optional — only if you want WireGuard)</Label>
+                <Input
+                  value={nodeVpnIp}
+                  onChange={e => setNodeVpnIp(e.target.value)}
+                  placeholder="e.g. 10.0.0.4 — leave blank if you do not use WireGuard"
+                  className="h-9 text-sm font-mono"
+                />
+                <p className="text-[11px] text-muted-foreground">
+                  Stored exactly as entered. The dashboard never assigns, increments, or changes a VPN IP automatically.
+                </p>
+              </div>
               <div className="space-y-1.5">
                 <Label className="text-xs">WireGuard Public Key (optional — fill in after key generation)</Label>
                 <Input

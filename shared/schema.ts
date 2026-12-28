@@ -63,6 +63,7 @@ export const nodeInstallations = pgTable("node_installations", {
   hostname: text("hostname"),
   rpcPort: integer("rpc_port").default(8545),
   rpcUrl: text("rpc_url"),
+  vpnIp: text("vpn_ip"),
   network: text("network").default("mainnet"),
   wireguardPublicKey: text("wireguard_public_key"),
   wireguardPrivateKey: text("wireguard_private_key"),
