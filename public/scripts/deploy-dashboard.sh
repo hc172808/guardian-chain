@@ -611,6 +611,20 @@ fi
 [[ -n "$GYDS_BOOTSTRAP_NODES" ]] && env_file_set "$ENV_FILE" GYDS_BOOTSTRAP_NODES "$GYDS_BOOTSTRAP_NODES"
 [[ -n "$GYDS_NODE_SCRIPTS_URL" ]] && env_file_set "$ENV_FILE" GYDS_NODE_SCRIPTS_URL "$GYDS_NODE_SCRIPTS_URL"
 
+# Server-side GitHub updater settings (Admin → GitHub Sync → Pull, rebuild & restart).
+UPDATE_STATE_DIR="${DASHBOARD_UPDATE_STATE_DIR:-/var/lib/gydschain-updates}"
+if [[ "$UPDATE_STATE_DIR" != /* ]]; then
+    UPDATE_STATE_DIR="/var/lib/gydschain-updates"
+fi
+case "${UPDATE_STATE_DIR}/" in
+    "${APP_DIR}/"*) UPDATE_STATE_DIR="/var/lib/gydschain-updates" ;;
+esac
+env_file_set "$ENV_FILE" ENABLE_SERVER_UPDATES "true"
+env_file_set "$ENV_FILE" DASHBOARD_APP_DIR "$APP_DIR"
+env_file_set "$ENV_FILE" DASHBOARD_UPDATE_STATE_DIR "$UPDATE_STATE_DIR"
+env_file_set "$ENV_FILE" PM2_APP "gydschain-api"
+env_file_set "$ENV_FILE" UPDATE_HEALTH_URL "http://127.0.0.1:${PORT_API}/api/deployment-health"
+
 chmod 600 "$ENV_FILE"
 id -u "$NODE_USER" &>/dev/null && chown "$NODE_USER:$NODE_USER" "$ENV_FILE" || true
 unset FOUNDER_PASSWORD ADMIN_PASSWORD
@@ -653,6 +667,19 @@ chmod 600 "$APP_DIR/gyds-config.env"
 id -u "$NODE_USER" &>/dev/null && chown "$NODE_USER:$NODE_USER" "$APP_DIR/gyds-config.env" || true
 log "Shared config written → $APP_DIR/gyds-config.env"
 
+# Private state directory for the admin updater (outside the repository).
+if install -d -m 700 "$UPDATE_STATE_DIR" 2>/dev/null; then
+    if id -u "$NODE_USER" &>/dev/null; then
+        chown -R "$NODE_USER:$NODE_USER" "$UPDATE_STATE_DIR" || true
+    fi
+    chmod 700 "$UPDATE_STATE_DIR"
+    log "Server update state directory ready → $UPDATE_STATE_DIR"
+else
+    warn "Could not create update state directory $UPDATE_STATE_DIR; admin updates will fall back to the app user's home."
+fi
+chmod 755 "$APP_DIR/public/scripts/dashboard-update.sh" 2>/dev/null || true
+id -u "$NODE_USER" &>/dev/null && chown "$NODE_USER:$NODE_USER" "$APP_DIR/public/scripts/dashboard-update.sh" 2>/dev/null || true
+
 cd "$APP_DIR"
 
 # ── Reset npm to public registry ──────────────────────────────────────────────
@@ -675,7 +702,11 @@ npm config set registry https://registry.npmjs.org/
 echo "registry=https://registry.npmjs.org/" > /root/.npmrc
 echo "registry=https://registry.npmjs.org/" > /etc/npmrc 2>/dev/null || true
 rm -f .npmrc
-rm -f package-lock.json
+# Repair Replit mirror URLs if an older branch still contains them instead of
+# deleting the tracked lockfile; the admin updater requires a clean git tree.
+if [[ -f package-lock.json ]] && grep -q 'package-firewall\.replit\.' package-lock.json; then
+    sed -i 's#http://package-firewall\.replit\.local/npm/#https://registry.npmjs.org/#g; s#http://package-firewall\.replit\.internal/npm/#https://registry.npmjs.org/#g' package-lock.json
+fi
 npm cache clean --force 2>/dev/null || true
 log "npm registry → registry.npmjs.org (all levels, cache cleared)"
 
@@ -704,6 +735,14 @@ NODE_ENV=development npm install \
         exit 1
     }
 log "Dependencies installed ($(ls node_modules | wc -l) packages)"
+
+# Keep the tracked dependency files clean so the admin updater's git checks
+# succeed even if npm rewrote metadata during install.
+if git -C "$APP_DIR" show HEAD:package-lock.json 2>/dev/null | grep -q 'package-firewall\.replit\.'; then
+    log "Lockfile in this branch still references the Replit mirror; keeping the repaired working copy."
+else
+    git -C "$APP_DIR" checkout -- package-lock.json 2>/dev/null || true
+fi
 
 # ── Build frontend ────────────────────────────────────────────────────────
 # Large React apps routinely exceed Node's default 512 MB heap during Vite
@@ -752,6 +791,12 @@ log "Migrations done: ${migration_ok} OK, ${migration_fail} with warnings"
 # at boot time, so any tables missed by the migration files are still created.
 cd "$APP_DIR"
 
+# Hand the checkout, dependencies and build output back to the PM2 user so the
+# admin updater can run git/npm/build as that same account.
+if id -u "$NODE_USER" &>/dev/null; then
+    chown -R "$NODE_USER:$NODE_USER" "$APP_DIR" || true
+fi
+
 # ─── Step 5: PM2 ──────────────────────────────────────────────────────────────
 step "5/8 — PM2 service"
 cat > "$APP_DIR/ecosystem.config.cjs" <<PM2CFG
@@ -797,6 +842,7 @@ $(
   }]
 };
 PM2CFG
+id -u "$NODE_USER" &>/dev/null && chown "$NODE_USER:$NODE_USER" "$APP_DIR/ecosystem.config.cjs" || true
 
 if id -u "$NODE_USER" &>/dev/null; then
     if ! su - "$NODE_USER" -c "pm2 delete gydschain-api >/dev/null 2>&1 || true; pm2 start '$APP_DIR/ecosystem.config.cjs' && pm2 save --force"; then

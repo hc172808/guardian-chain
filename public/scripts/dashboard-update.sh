@@ -2,19 +2,25 @@
 # Server-only updater. Never run against the Lovable development checkout.
 # Run as the same OS user that owns the application's PM2 process.
 set -Eeuo pipefail
-umask 077
+# Build output and pulled source files must stay readable by nginx/the web
+# server; restrict the private state files explicitly instead of globally.
+umask 022
 APP_DIR="${APP_DIR:?Set APP_DIR to the deployed repository}"
 UPDATE_STATE_DIR="${UPDATE_STATE_DIR:?Set UPDATE_STATE_DIR outside the repository}"
 PM2_APP="${PM2_APP:-gydschain-api}"
 HEALTH_URL="${UPDATE_HEALTH_URL:-http://127.0.0.1:5001/api/deployment-health}"
-mkdir -p "$UPDATE_STATE_DIR"
+mkdir -p -m 700 "$UPDATE_STATE_DIR"
+chmod 700 "$UPDATE_STATE_DIR"
 exec 9>"$UPDATE_STATE_DIR/lock"
 flock -n 9 || exit 75
 LOG="$UPDATE_STATE_DIR/private.log"
 STATUS="$UPDATE_STATE_DIR/status.json"
+: >> "$LOG"
+chmod 600 "$LOG" 2>/dev/null || true
 backup=""; previous=""; changed=0
 status() {
   printf '{"phase":"%s","updatedAt":"%s"}\n' "$1" "$(date -u +%FT%TZ)" > "$STATUS.tmp"
+  chmod 600 "$STATUS.tmp"
   mv "$STATUS.tmp" "$STATUS"
 }
 healthy() {
@@ -71,7 +77,7 @@ status pulling
 changed=1
 git -C "$APP_DIR" pull --ff-only origin "$branch" >> "$LOG" 2>&1
 status installing
-(cd "$APP_DIR" && NODE_ENV=development npm ci --include=dev --legacy-peer-deps) >> "$LOG" 2>&1
+(cd "$APP_DIR" && NODE_ENV=development npm_config_registry=https://registry.npmjs.org/ npm ci --include=dev --legacy-peer-deps --no-audit --no-fund) >> "$LOG" 2>&1
 status building
 (cd "$APP_DIR" && npm run build) >> "$LOG" 2>&1
 status restarting

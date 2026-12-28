@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 
@@ -7,15 +8,23 @@ export type UpdatePhase = typeof updatePhases[number];
 const terminal = new Set<UpdatePhase>(['succeeded', 'rolled_back', 'failed', 'rollback_failed']);
 export function updateRunning(phase: UpdatePhase) { return !terminal.has(phase); }
 function settings() {
-  if (process.env.ENABLE_SERVER_UPDATES !== 'true' || process.env.NODE_ENV !== 'production') {
+  const flag = String(process.env.ENABLE_SERVER_UPDATES ?? '').trim().toLowerCase();
+  if (process.env.NODE_ENV !== 'production' || ['false', '0', 'off', 'no'].includes(flag)) {
     throw new Error('Automatic updates are available only on your deployed server after enabling server updates.');
   }
   const appDir = path.resolve(process.env.DASHBOARD_APP_DIR || process.cwd());
-  const stateDir = process.env.DASHBOARD_UPDATE_STATE_DIR;
-  if (!stateDir || !path.isAbsolute(stateDir) || path.resolve(stateDir).startsWith(appDir + path.sep) || path.resolve(stateDir) === appDir) {
+  const configuredStateDir = process.env.DASHBOARD_UPDATE_STATE_DIR?.trim();
+  // Fall back to the application user's home so an existing deployment works
+  // after upgrading, while keeping the state directory outside the repository.
+  const stateDir = path.resolve(configuredStateDir || path.join(os.homedir(), '.gydschain-updates'));
+  if (!path.isAbsolute(stateDir) || path.resolve(stateDir).startsWith(appDir + path.sep) || path.resolve(stateDir) === appDir) {
     throw new Error('Configure a private update state directory outside the application folder.');
   }
-  return { appDir, stateDir, script: path.join(appDir, 'public/scripts/dashboard-update.sh') };
+  const script = path.join(appDir, 'public/scripts/dashboard-update.sh');
+  if (!fs.existsSync(script)) {
+    throw new Error('Install the server update script before enabling updates.');
+  }
+  return { appDir, stateDir, script };
 }
 export function readDashboardUpdate() {
   const { stateDir } = settings();

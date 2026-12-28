@@ -3385,8 +3385,13 @@ export function registerRoutes(expressApp: Express) {
       await storage.insertAuditLog({ userId: user.id, userEmail: user.email, action: "dashboard_update_requested", category: "admin", targetType: "system", targetId: "dashboard", details: { pipeline: "pull_build_restart_verify_rollback" }, ipAddress: req.ip ?? null });
       const result = startDashboardUpdate();
       res.status(result.alreadyRunning ? 409 : 202).json(result);
-    } catch {
-      res.status(503).json({ error: "Automatic updates are unavailable. Configure server updates on your deployed server." });
+    } catch (error: any) {
+      console.error("[dashboard-update] start failed:", error?.message ?? error);
+      const message = typeof error?.message === "string" &&
+        /^(Automatic updates|Configure a private|Install the server update|Another update request|Update status)/.test(error.message)
+        ? error.message
+        : "Automatic updates are unavailable. Configure server updates on your deployed server.";
+      res.status(503).json({ error: message });
     }
   });
 

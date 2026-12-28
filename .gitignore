@@ -35,6 +35,10 @@ contracts/stablecoin-artifacts/@openzeppelin/
 contracts/stablecoin-artifacts/build-info/
 contracts/stablecoin-artifacts/UserStablecoin.sol/*.dbg.json
 
+# Server-generated deployment config (written by deploy-dashboard.sh)
+gyds-config.env
+ecosystem.config.cjs
+
 # Editor directories and files
 .vscode/*
 !.vscode/extensions.json
