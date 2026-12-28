@@ -54,6 +54,18 @@ func (c *Chain) AddBlock(b *Block) error {
 	return nil
 }
 
+func (c *Chain) GetByNumber(number uint64) (*Block, error) {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	if block, ok := c.blocks[number]; ok {
+		return block, nil
+	}
+	if number == 0 {
+		return c.genesis.GenesisBlock(), nil
+	}
+	return nil, fmt.Errorf("block %d not found", number)
+}
+
 func (c *Chain) MintBlock(validator string, txs []*Transaction) *Block {
 	c.mu.Lock()
 	defer c.mu.Unlock()

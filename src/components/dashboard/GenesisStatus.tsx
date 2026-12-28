@@ -30,9 +30,9 @@ interface GenesisState {
 function getGenesisPendingHint(reason: string | null): string {
   switch (reason) {
     case 'no-online-node':
-      return "Saved enodes are for P2P peering. Add an approved online node's JSON-RPC URL to verify block zero.";
+      return "Saved enodes are for P2P peering. Add the node's full JSON-RPC URL in Admin → Nodes → Add Node by URL (for example http://127.0.0.1:8545 or https://rpc.yourdomain.com) to verify block zero.";
     case 'genesis-not-confirmed':
-      return 'No configured RPC returned a valid block zero for this network. Check its chain ID and genesis initialization.';
+      return 'No configured RPC returned a valid block zero for this network. Check the node RPC URL, chain ID 198282, and that the node runs the updated software whose eth_getBlockByNumber returns block 0.';
     case 'node-info-unavailable':
       return 'Node information could not be retrieved. Check the dashboard API and RPC availability.';
     case 'request-failed':

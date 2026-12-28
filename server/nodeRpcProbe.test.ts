@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { buildNodeRpcUrl, isLoopbackNodeHost, normalizeNodeHost, probeNodeRpc } from "./nodeRpcProbe";
+import { buildNodeRpcUrl, isLoopbackNodeHost, normalizeNodeHost, normalizeNodeRpcUrl, parseNodeRpcTarget, probeNodeRpc, resolveNodeRpcUrl } from "./nodeRpcProbe";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -71,5 +71,30 @@ describe("node RPC probe", () => {
       online: false,
       error: "Timed out after 1 seconds.",
     });
+  });
+
+  it("parses HTTPS, HTTP and bare host node URLs with the right default ports", () => {
+    expect(parseNodeRpcTarget("https://rpc.example.com")).toEqual({
+      rpcUrl: "https://rpc.example.com/",
+      host: "rpc.example.com",
+      port: 443,
+      protocol: "https:",
+    });
+    expect(parseNodeRpcTarget("https://rpc.example.com/api")?.rpcUrl).toBe("https://rpc.example.com/api");
+    expect(parseNodeRpcTarget("http://203.0.113.10:8545")).toMatchObject({ port: 8545, rpcUrl: "http://203.0.113.10:8545/" });
+    expect(parseNodeRpcTarget("203.0.113.10")).toMatchObject({ port: 8545, rpcUrl: "http://203.0.113.10:8545/" });
+    expect(parseNodeRpcTarget("rpc.example.com:443")).toMatchObject({ port: 443, protocol: "https:" });
+    expect(parseNodeRpcTarget("http://203.0.113.10")).toMatchObject({ port: 80, rpcUrl: "http://203.0.113.10/" });
+    expect(parseNodeRpcTarget("https://user:pass@rpc.example.com")).toBeNull();
+    expect(parseNodeRpcTarget("ftp://rpc.example.com")).toBeNull();
+  });
+
+  it("resolves stored node rows to HTTPS when an rpc_url or port 443 is configured", () => {
+    expect(resolveNodeRpcUrl({ rpc_url: "https://rpc.example.com", ip_address: "203.0.113.10", rpc_port: 8545 }))
+      .toBe("https://rpc.example.com/");
+    expect(resolveNodeRpcUrl({ ip_address: "203.0.113.10", rpc_port: 443 })).toBe("https://203.0.113.10/");
+    expect(resolveNodeRpcUrl({ hostname: "127.0.0.1", rpc_port: 8545 })).toBe("http://127.0.0.1:8545/");
+    expect(normalizeNodeRpcUrl("node.example", 8545, 8600)).toBe("http://node.example:8545/");
+    expect(normalizeNodeRpcUrl("https://rpc.example/api", null, 8545)).toBe("https://rpc.example/api");
   });
 });

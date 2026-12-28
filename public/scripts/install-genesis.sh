@@ -132,7 +132,8 @@ fi
 GENESIS_ADDR="0x$(openssl dgst -sha256 < "$FOUNDER_KEY" | awk '{print $2}' | cut -c1-40)"
 GENESIS_FILE="${DATA_DIR}/genesis/genesis.json"
 
-cat > "$GENESIS_FILE" <<EOF
+if [[ ! -f "$GENESIS_FILE" ]]; then
+  cat > "$GENESIS_FILE" <<EOF
 {
   "chainId":      ${CHAIN_ID},
   "networkName":  "GYDS Chain",
@@ -146,7 +147,10 @@ cat > "$GENESIS_FILE" <<EOF
   }
 }
 EOF
-chown "${APP_USER}:${APP_USER}" "$GENESIS_FILE"
+  chown "${APP_USER}:${APP_USER}" "$GENESIS_FILE"
+else
+  log "Existing genesis file preserved: $GENESIS_FILE"
+fi
 
 # ─── 6. Firewall ─────────────────────────────────────────────────────────────
 node_network_resolve_p2p_host || { err "Could not determine a reachable P2P address."; exit 1; }

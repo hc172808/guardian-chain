@@ -100,6 +100,15 @@ const INSTALL_SCRIPTS: Record<NodeType, string> = {
   termux:        'install-termux.sh',
 };
 
+const NODE_RPC_PORTS: Partial<Record<NodeType, number>> = {
+  genesis: 8544,
+  fullnode: 8545,
+  rpcnode: 8547,
+  boostnode: 8547,
+  validatornode: 8547,
+  litenode: 8549,
+};
+
 const NODE_SCRIPTS_URL = 'https://raw.githubusercontent.com/hc172808/guardian-chain/main/public/scripts';
 const NODE_SCRIPTS_SOURCE_PATTERN = /^[A-Za-z0-9._:/@-]{1,300}$/;
 // Roles supported by gyds-explorer's node-setup.sh (NODE_TYPE=main|full|lite|rpc|boost|validator).
@@ -240,6 +249,7 @@ export function NodeInstaller() {
   // Registration form state
   const [nodeIp, setNodeIp]               = useState('');
   const [nodeHostname, setNodeHostname]   = useState('');
+  const [nodeRpcPort, setNodeRpcPort]     = useState('');
   const [nodeWgKey, setNodeWgKey]         = useState('');
   const [registering, setRegistering]     = useState(false);
   const [registered, setRegistered]       = useState<string[]>([]);
@@ -353,6 +363,10 @@ export function NodeInstaller() {
     try {
       for (const n of selectedNodes) {
         if (n.id === 'termux') continue;
+        const explicitPort = Number(nodeRpcPort.trim());
+        const rpcPort = Number.isInteger(explicitPort) && explicitPort > 0 && explicitPort <= 65535
+          ? explicitPort
+          : (NODE_RPC_PORTS[n.id] ?? 8545);
         const res = await fetch('/api/nodes', {
           method: 'POST',
           credentials: 'include',
@@ -361,6 +375,7 @@ export function NodeInstaller() {
             nodeType: n.id,
             ipAddress: nodeIp.trim() || null,
             hostname: nodeHostname.trim() || null,
+            rpcPort,
             wireguardPublicKey: nodeWgKey.trim() || null,
             enableMining,
             blockTime: parseInt(blockTime) || 120,
@@ -608,13 +623,13 @@ export function NodeInstaller() {
             </div>
           ) : (
             <div className="space-y-3">
-              <div className="grid md:grid-cols-2 gap-3">
+              <div className="grid md:grid-cols-3 gap-3">
                 <div className="space-y-1.5">
-                  <Label className="text-xs">Server IP Address</Label>
+                  <Label className="text-xs">Server IP or RPC URL</Label>
                   <Input
                     value={nodeIp}
                     onChange={e => setNodeIp(e.target.value)}
-                    placeholder="e.g. 203.0.113.10"
+                    placeholder="203.0.113.10 or https://rpc.example.com"
                     className="h-9 text-sm"
                   />
                 </div>
@@ -627,7 +642,22 @@ export function NodeInstaller() {
                     className="h-9 text-sm"
                   />
                 </div>
+                <div className="space-y-1.5">
+                  <Label className="text-xs">RPC port (optional)</Label>
+                  <Input
+                    value={nodeRpcPort}
+                    onChange={e => setNodeRpcPort(e.target.value)}
+                    placeholder={`Auto (${NODE_RPC_PORTS[selectedNodes[0]?.id ?? 'fullnode'] ?? 8545})`}
+                    inputMode="numeric"
+                    className="h-9 text-sm font-mono"
+                  />
+                </div>
               </div>
+              <p className="text-[11px] text-muted-foreground">
+                Use the server&apos;s own IP or <code className="bg-background/50 px-1 rounded">127.0.0.1</code> when the node runs on this host.
+                For HTTPS reverse proxies enter the full URL (for example <code className="bg-background/50 px-1 rounded">https://rpc.yourdomain.com</code>).
+                Default RPC ports: fullnode 8545, rpc/validator/boost 8547, genesis 8544, lite 8549.
+              </p>
               <div className="space-y-1.5">
                 <Label className="text-xs">WireGuard Public Key (optional — fill in after key generation)</Label>
                 <Input

@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"strconv"
+	"strings"
 	"sync"
 
 	"github.com/gorilla/mux"
@@ -173,11 +174,11 @@ func (s *Server) dispatch(req map[string]interface{}) interface{} {
 	case "eth_blockNumber":
 		return fmt.Sprintf("0x%x", chain.Height())
 	case "eth_getBlockByNumber":
-		tip := chain.Tip()
-		if tip == nil {
+		block := resolveBlockByNumber(chain, req["params"])
+		if block == nil {
 			return nil
 		}
-		return tip.ToMap()
+		return block.ToMap()
 	case "eth_getBalance":
 		return "0x56bc75e2d63100000"
 	case "eth_gasPrice":
@@ -246,4 +247,55 @@ func (s *Server) Shutdown(ctx context.Context) error {
 		return s.httpSrv.Shutdown(ctx)
 	}
 	return nil
+}
+
+func parseBlockNumberParam(params interface{}, latest uint64) (uint64, bool) {
+	list, ok := params.([]interface{})
+	if !ok || len(list) == 0 {
+		return latest, true
+	}
+	switch v := list[0].(type) {
+	case string:
+		s := strings.ToLower(strings.TrimSpace(v))
+		switch s {
+		case "", "latest", "pending", "safe", "finalized":
+			return latest, true
+		case "earliest":
+			return 0, true
+		}
+		if strings.HasPrefix(s, "0x") {
+			n, err := strconv.ParseUint(s[2:], 16, 64)
+			return n, err == nil
+		}
+		n, err := strconv.ParseUint(s, 10, 64)
+		return n, err == nil
+	case float64:
+		if v < 0 {
+			return 0, false
+		}
+		return uint64(v), true
+	}
+	return 0, false
+}
+
+func resolveBlockByNumber(chain *core.Chain, params interface{}) *core.Block {
+	latest := uint64(0)
+	if tip := chain.Tip(); tip != nil {
+		latest = tip.Header.Number
+	}
+	number, ok := parseBlockNumberParam(params, latest)
+	if !ok {
+		return nil
+	}
+	if tip := chain.Tip(); tip != nil && tip.Header.Number == number {
+		return tip
+	}
+	block, err := chain.GetByNumber(number)
+	if err != nil || block == nil {
+		return nil
+	}
+	if block.Hash == "" {
+		block.Hash = block.ComputeHash()
+	}
+	return block
 }

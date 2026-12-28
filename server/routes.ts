@@ -54,7 +54,7 @@ import {
   submitSignedTransaction,
 } from "./publicChainApi";
 import { buildRpcEndpointList, checkRpcEndpoint } from "./infrastructureHealth";
-import { buildNodeRpcUrl, isLoopbackNodeHost, normalizeNodeHost, probeNodeRpc } from "./nodeRpcProbe";
+import { buildNodeRpcUrl, isLoopbackNodeHost, normalizeNodeHost, parseNodeRpcTarget, probeNodeRpc, resolveNodeRpcUrl } from "./nodeRpcProbe";
 import { hasAdminRole, hasFounderRole, normalizeRoleNames } from "./roles";
 import { DEFAULT_FAIL2BAN_JAILS } from "./fail2banPresets";
 import {
@@ -452,6 +452,51 @@ function getInfrastructureRpcUrls(network: "mainnet" | "testnet"): string[] {
 
 function checkInfrastructureRpc(network: "mainnet" | "testnet") {
   return Promise.all(getInfrastructureRpcUrls(network).map((url) => checkRpcEndpoint(url)));
+}
+
+function isLocalServerNodeHost(host: string): boolean {
+  const normalized = normalizeNodeHost(host).toLowerCase();
+  if (!normalized || isLoopbackNodeHost(normalized)) return true;
+  if (normalized === os.hostname().toLowerCase()) return true;
+  for (const addresses of Object.values(os.networkInterfaces())) {
+    for (const address of addresses ?? []) {
+      if (address.address.toLowerCase() === normalized) return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * A node installer binds JSON-RPC to 127.0.0.1 by default. When the operator
+ * adds a server's own IP/hostname, fall back to the loopback listener so the
+ * local node can still be verified from the same host.
+ */
+function nodeRpcLoopbackFallback(targetUrl: string, host?: string | null, port?: number | null): string | null {
+  if (!host || !Number.isInteger(port) || !port || port < 1 || port > 65_535) return null;
+  if (isLoopbackNodeHost(host) || !isLocalServerNodeHost(host)) return null;
+  const fallback = buildNodeRpcUrl("127.0.0.1", port);
+  return fallback === targetUrl ? null : fallback;
+}
+
+async function probeNodeRpcWithLocalFallback(rpcUrl: string, host?: string | null, port?: number | null) {
+  const direct = await probeNodeRpc(rpcUrl);
+  if (direct.online) return direct;
+  const fallback = nodeRpcLoopbackFallback(rpcUrl, host, port);
+  if (!fallback) return direct;
+  const viaLoopback = await probeNodeRpc(fallback);
+  return viaLoopback.online
+    ? { ...viaLoopback, rpcUrl, usedFallbackUrl: fallback }
+    : direct;
+}
+
+function normalizeNodeTypeAlias(nodeType: string): string {
+  const value = String(nodeType || "").trim().toLowerCase();
+  switch (value) {
+    case "rpc": return "rpcnode";
+    case "lite": return "litenode";
+    case "validator": return "validatornode";
+    default: return value;
+  }
 }
 
 type RouteRegistrar = {
@@ -910,27 +955,14 @@ export function registerRoutes(expressApp: Express) {
       return res.status(400).json({ ok: false, error: 'Choose a supported node type.' });
     }
 
-    // The registry and ping service currently use plain HTTP JSON-RPC.
-    let parsed: URL;
-    try {
-      parsed = new URL(/^https?:\/\//i.test(url) ? url : `http://${url}`);
-    } catch {
-      return res.status(400).json({ ok: false, error: 'Invalid URL format. Use http://host:port' });
+    const parsedTarget = parseNodeRpcTarget(url);
+    if (!parsedTarget) {
+      return res.status(400).json({
+        ok: false,
+        error: 'Enter a valid JSON-RPC URL, for example http://203.0.113.10:8545, https://rpc.example.com, or 203.0.113.10:8545.',
+      });
     }
-    if (parsed.protocol !== 'http:') {
-      return res.status(400).json({ ok: false, error: 'Use an http:// JSON-RPC URL; HTTPS node URLs are not supported by the node monitor yet.' });
-    }
-    if (parsed.username || parsed.password || parsed.search || parsed.hash || (parsed.pathname && parsed.pathname !== '/')) {
-      return res.status(400).json({ ok: false, error: 'Enter only the node host and port, for example http://203.0.113.10:8545.' });
-    }
-    const host = normalizeNodeHost(parsed.hostname);
-    const port = parsed.port ? parseInt(parsed.port, 10) : 8545;
-    if (!Number.isInteger(port) || port < 1 || port > 65535) {
-      return res.status(400).json({ ok: false, error: 'RPC port must be between 1 and 65535.' });
-    }
-    if (!host) {
-      return res.status(400).json({ ok: false, error: 'A node IP address or hostname is required.' });
-    }
+    const { host, port, rpcUrl: normalizedRpcUrl } = parsedTarget;
 
     const isLoopback = isLoopbackNodeHost(host);
 
@@ -943,13 +975,13 @@ export function registerRoutes(expressApp: Express) {
         : null);
 
     try {
-      const rpcUrl = buildNodeRpcUrl(host, port);
-      const probe = await probeNodeRpc(rpcUrl);
+      const probe = await probeNodeRpcWithLocalFallback(normalizedRpcUrl, host, port);
       const row = await storage.insertNode({
-        nodeType: nodeType.trim().toLowerCase(),
+        nodeType: normalizeNodeTypeAlias(nodeType),
         hostname: host,
         ipAddress: host,
         rpcPort: port,
+        rpcUrl: normalizedRpcUrl,
         wireguardPublicKey: registeredWireguardKey,
         userId: user.id,
         isApproved: true,
@@ -960,7 +992,7 @@ export function registerRoutes(expressApp: Express) {
         ...(probe.online ? { lastHeartbeat: new Date() } : {}),
         ...(probe.blockHeight === undefined ? {} : { lastBlockHeight: probe.blockHeight }),
       });
-      return res.json({ ok: true, node: row, probe });
+      return res.json({ ok: true, node: row, probe: { ...probe, rpcUrl: normalizedRpcUrl } });
     } catch (error: any) {
       console.error('[nodes/add-url] registration failed:', error?.message ?? error);
       return res.status(500).json({
@@ -1113,27 +1145,39 @@ export function registerRoutes(expressApp: Express) {
   const insertRegisteredNode = async (user: any, body: any) => {
     const isPrivileged = Boolean(user._isAdmin || user._isFounder);
     const b = body ?? {};
-    const rawHostname = b.hostname ?? b.ip_address ?? null;
-    const rawIpAddress = b.ipAddress ?? b.ip_address ?? null;
     const rpcPort = Number(b.rpcPort ?? b.rpc_port ?? 8545);
     if (!Number.isInteger(rpcPort) || rpcPort < 1 || rpcPort > 65535) {
       return { error: "RPC port must be between 1 and 65535." } as const;
     }
 
-    const hostname = rawHostname == null ? null : normalizeNodeHost(String(rawHostname));
-    const ipAddress = rawIpAddress == null ? null : normalizeNodeHost(String(rawIpAddress));
-    const host = ipAddress || hostname;
-    const isLoopback = Boolean(host && isLoopbackNodeHost(String(host)));
-    const probe = isPrivileged && host
-      ? await probeNodeRpc(buildNodeRpcUrl(String(host), rpcPort))
+    const rawTarget = [b.rpcUrl, b.rpc_url, b.ipAddress, b.ip_address, b.hostname]
+      .find((value) => typeof value === "string" && value.trim()) as string | undefined;
+    const parsedTarget = rawTarget ? parseNodeRpcTarget(rawTarget, rpcPort) : null;
+    if (rawTarget && !parsedTarget) {
+      return { error: "Enter a valid node address or JSON-RPC URL (for example 203.0.113.10, https://rpc.example.com, or http://127.0.0.1:8545)." } as const;
+    }
+
+    const host = parsedTarget?.host ?? null;
+    const port = parsedTarget?.port ?? rpcPort;
+    const rpcUrl = parsedTarget?.rpcUrl ?? null;
+    const hostname = host;
+    const ipAddress = host;
+    const isLoopback = Boolean(host && isLoopbackNodeHost(host));
+    const probe = isPrivileged && rpcUrl
+      ? await probeNodeRpcWithLocalFallback(rpcUrl, host, port)
       : null;
+    const network = typeof b.network === "string" && ["mainnet", "testnet", "devnet"].includes(b.network)
+      ? b.network
+      : "mainnet";
     const row = await storage.insertNode({
-      nodeType: b.nodeType ?? b.node_type ?? 'litenode',
+      nodeType: normalizeNodeTypeAlias(b.nodeType ?? b.node_type ?? 'litenode'),
       hostname,
       ipAddress,
-      rpcPort,
+      rpcPort: port,
+      rpcUrl,
+      network,
       wireguardPublicKey: isLoopback
-        ? `LOCAL:${rpcPort}`
+        ? `LOCAL:${port}`
         : (b.wireguardPublicKey ?? b.wireguard_public_key ?? null),
       userId: user.id,
       // Only an admin/founder can approve a node; client-supplied approval is ignored.
@@ -1193,7 +1237,25 @@ export function registerRoutes(expressApp: Express) {
         approvedAt: approved ? new Date() : null,
       });
       if (!row) return res.status(404).json({ error: "Node not found" });
+      let updatedRow = row;
       if (approved) {
+        const rpcUrl = resolveNodeRpcUrl(row as any);
+        if (rpcUrl) {
+          const host = (row as any).ipAddress || (row as any).hostname || null;
+          const port = Number((row as any).rpcPort || 8545);
+          const probe = await probeNodeRpcWithLocalFallback(
+            rpcUrl,
+            host,
+            Number.isInteger(port) && port > 0 && port <= 65535 ? port : null,
+          );
+          updatedRow = (await storage.updateNode(req.params.id, probe.online
+            ? {
+                isOnline: true,
+                lastHeartbeat: new Date(),
+                ...(probe.blockHeight === undefined ? {} : { lastBlockHeight: probe.blockHeight }),
+              }
+            : { isOnline: false })) ?? row;
+        }
         broadcastActivity({
           type: 'node_approved',
           title: 'Node Approved',
@@ -1201,7 +1263,7 @@ export function registerRoutes(expressApp: Express) {
           user: (req.user as any)?.username,
         });
       }
-      return res.json({ ok: true, node: row });
+      return res.json({ ok: true, node: updatedRow });
     } catch (e: any) {
       console.error("[nodes] approval update failed:", e);
       return res.status(500).json({ error: e?.message || "Failed to update node approval" });
@@ -4358,39 +4420,59 @@ export function registerRoutes(expressApp: Express) {
 
     try {
       const { rows } = await pgPool.query<{
+        id: string;
         node_type: string;
         ip_address: string | null;
         hostname: string | null;
         rpc_port: number | null;
+        rpc_url: string | null;
+        is_online: boolean | null;
       }>(
-        `SELECT node_type, ip_address, hostname, rpc_port
+        `SELECT id, node_type, ip_address, hostname, rpc_port, rpc_url, is_online
          FROM node_installations
          WHERE is_approved=true
-           AND is_online=true
            AND COALESCE(network, 'mainnet')=$1
-           AND node_type IN ('rpc', 'fullnode', 'boostnode', 'validator', 'genesis')
-           AND (ip_address IS NOT NULL OR hostname IS NOT NULL)
-         ORDER BY CASE node_type
-           WHEN 'rpc' THEN 0
-           WHEN 'fullnode' THEN 1
-           WHEN 'boostnode' THEN 2
-           WHEN 'validator' THEN 3
-           WHEN 'genesis' THEN 4
-           ELSE 4
-         END
-         LIMIT 8`,
+           AND LOWER(node_type) IN ('rpc', 'rpcnode', 'fullnode', 'boostnode', 'validator', 'validatornode', 'genesis')
+           AND (ip_address IS NOT NULL OR hostname IS NOT NULL OR rpc_url IS NOT NULL)
+         ORDER BY CASE WHEN is_online THEN 0 ELSE 1 END,
+           CASE LOWER(node_type)
+             WHEN 'rpc' THEN 0
+             WHEN 'rpcnode' THEN 0
+             WHEN 'fullnode' THEN 1
+             WHEN 'boostnode' THEN 2
+             WHEN 'validator' THEN 3
+             WHEN 'validatornode' THEN 3
+             WHEN 'genesis' THEN 4
+             ELSE 4
+           END
+         LIMIT 12`,
         [network],
       );
 
-      const candidates: Array<{ url: string; nodeType: string }> = [];
+      const defaultRpcPort = NETWORK_CFGS[network].ports.rpc;
+      const candidates: Array<{
+        url: string;
+        nodeType: string;
+        host?: string | null;
+        port?: number | null;
+        nodeId?: string;
+        wasOnline?: boolean;
+      }> = [];
       for (const node of rows) {
-        const url = normalizeNodeRpcUrl(
-          node.ip_address || node.hostname,
-          node.rpc_port,
-          NETWORK_CFGS[network].ports.rpc,
-        );
+        const host = node.ip_address || node.hostname;
+        const port = Number(node.rpc_port || defaultRpcPort);
+        const url = node.rpc_url
+          ? normalizeNodeRpcUrl(node.rpc_url, null, defaultRpcPort)
+          : normalizeNodeRpcUrl(host, port, defaultRpcPort);
         if (url && !candidates.some((candidate) => candidate.url === url)) {
-          candidates.push({ url, nodeType: node.node_type });
+          candidates.push({
+            url,
+            nodeType: normalizeNodeTypeAlias(node.node_type),
+            host,
+            port: Number.isInteger(port) && port > 0 && port <= 65_535 ? port : defaultRpcPort,
+            nodeId: node.id,
+            wasOnline: Boolean(node.is_online),
+          });
         }
       }
 
@@ -4406,8 +4488,17 @@ export function registerRoutes(expressApp: Express) {
       }
 
       for (const candidate of candidates) {
-        const snapshot = await readGenesisSnapshotFromRpc(candidate.url, chainId, addresses);
+        let snapshot = await readGenesisSnapshotFromRpc(candidate.url, chainId, addresses);
+        if (!snapshot && candidate.host && candidate.port) {
+          const fallbackUrl = nodeRpcLoopbackFallback(candidate.url, candidate.host, candidate.port);
+          if (fallbackUrl) {
+            snapshot = await readGenesisSnapshotFromRpc(fallbackUrl, chainId, addresses);
+          }
+        }
         if (!snapshot) continue;
+        if (candidate.nodeId && !candidate.wasOnline) {
+          storage.updateNode(candidate.nodeId, { isOnline: true, lastHeartbeat: new Date() }).catch(() => {});
+        }
         res.setHeader("Cache-Control", "no-store");
         return res.json({
           configured: true,
@@ -5001,23 +5092,36 @@ export function registerRoutes(expressApp: Express) {
     const { id } = req.params;
     try {
       const rows = await pgPool.query(
-        `SELECT id, ip_address, hostname, rpc_port, node_type FROM node_installations WHERE id=$1`, [id]
+        `SELECT id, ip_address, hostname, rpc_port, node_type, rpc_url FROM node_installations WHERE id=$1`, [id]
       );
       if (!rows.rows.length) return res.status(404).json({ error: 'Node not found' });
       const node = rows.rows[0];
       const host = node.ip_address || node.hostname;
-      if (!host) return res.status(400).json({ error: 'Node has no IP address or hostname configured' });
+      if (!host && !node.rpc_url) {
+        return res.status(400).json({ error: 'Node has no IP address, hostname, or RPC URL configured' });
+      }
       const port = Number(node.rpc_port || 8545);
       if (!Number.isInteger(port) || port < 1 || port > 65535) {
         return res.status(400).json({ error: 'Node has an invalid RPC port configured' });
       }
-      const rpcUrl = buildNodeRpcUrl(String(host), port);
-      const probe = await probeNodeRpc(rpcUrl);
+      const rpcUrl = resolveNodeRpcUrl(node);
+      if (!rpcUrl) {
+        return res.status(400).json({ error: 'Node has an invalid RPC URL configured' });
+      }
+      const probe = await probeNodeRpcWithLocalFallback(rpcUrl, host, host ? port : null);
       const updates: Record<string, any> = probe.online
         ? { isOnline: true, lastHeartbeat: new Date(), ...(probe.blockHeight === undefined ? {} : { lastBlockHeight: probe.blockHeight }) }
         : { isOnline: false };
       await storage.updateNode(id, updates);
-      res.json({ ok: probe.online, online: probe.online, blockHeight: probe.blockHeight, latencyMs: probe.latencyMs, error: probe.error, rpcUrl });
+      res.json({
+        ok: probe.online,
+        online: probe.online,
+        blockHeight: probe.blockHeight,
+        latencyMs: probe.latencyMs,
+        error: probe.error,
+        rpcUrl: probe.rpcUrl || rpcUrl,
+        reachableVia: probe.usedFallbackUrl,
+      });
     } catch (e: any) {
       res.status(500).json({ error: e.message });
     }
@@ -6711,10 +6815,10 @@ export function registerRoutes(expressApp: Express) {
     }
   });
 
-  defineJob({ id: 'node-autopinger', name: 'Node Auto-Pinger', description: 'Pings all approved remote nodes every 5 minutes, sends push alert + in-app notification when a node goes offline or recovers', schedule: '*/5 * * * *', intervalMs: 300_000, enabled: true,
+  defineJob({ id: 'node-autopinger', name: 'Node Auto-Pinger', description: 'Pings all approved remote nodes every 2 minutes, sends push alert + in-app notification when a node goes offline or recovers', schedule: '*/2 * * * *', intervalMs: 120_000, enabled: true,
     fn: async () => {
       const { rows: nodes } = await pgPool.query(
-        `SELECT id, node_type, ip_address, hostname, rpc_port, is_online FROM node_installations WHERE is_approved=true AND (ip_address IS NOT NULL OR hostname IS NOT NULL)`
+        `SELECT id, node_type, ip_address, hostname, rpc_port, rpc_url, is_online FROM node_installations WHERE is_approved=true AND (ip_address IS NOT NULL OR hostname IS NOT NULL OR rpc_url IS NOT NULL)`
       ).catch(() => ({ rows: [] as any[] }));
       if (!nodes.length) return 'No approved remote nodes to ping';
 
@@ -6724,9 +6828,17 @@ export function registerRoutes(expressApp: Express) {
       await Promise.all(nodes.map(async (node: any) => {
         const host = node.ip_address || node.hostname;
         const port = Number(node.rpc_port || 8545);
-        const rpcUrl = buildNodeRpcUrl(String(host), port);
+        const rpcUrl = resolveNodeRpcUrl(node);
         const wasOnline = Boolean(node.is_online);
-        const probe = await probeNodeRpc(rpcUrl);
+        if (!rpcUrl) {
+          results.push(`${node.node_type} @ ${host ?? 'unknown'}: ✗ no valid RPC URL`);
+          return;
+        }
+        const probe = await probeNodeRpcWithLocalFallback(
+          rpcUrl,
+          host,
+          host && Number.isInteger(port) && port > 0 && port <= 65535 ? port : null,
+        );
         const nowOnline = probe.online;
         const blockHeight = probe.blockHeight;
         if (probe.online) {
@@ -6737,7 +6849,7 @@ export function registerRoutes(expressApp: Express) {
           await storage.updateNode(String(node.id), { isOnline: false }).catch(() => {});
         }
 
-        const label = `${node.node_type} @ ${host}`;
+        const label = `${node.node_type} @ ${host ?? probe.rpcUrl}`;
         results.push(`${label}: ${nowOnline ? `✓ block #${blockHeight ?? '?'}` : `✗ unreachable${probe.error ? ` (${probe.error})` : ''}`}`);
 
         // Alert on status change
