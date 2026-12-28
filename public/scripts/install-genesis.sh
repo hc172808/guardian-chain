@@ -62,8 +62,15 @@ bash "$SCRIPT_DIR/node-source-preflight.sh" "$PROJECT_ROOT" genesis "$NODE_SOURC
 
 warn "This is the GENESIS node — it creates the blockchain from block 0."
 warn "Only run this ONCE on your primary genesis server."
-read -rp "Proceed? (yes/no) " confirm
-[[ "$confirm" == "yes" ]] || { echo "Aborted."; exit 0; }
+if [[ "${NONINTERACTIVE:-0}" != "1" ]]; then
+  if [[ -t 0 ]]; then
+    read -rp "Proceed? (yes/no) " confirm || confirm=""
+  else
+    err "No interactive terminal; rerun with NONINTERACTIVE=1 to confirm the genesis node."
+    exit 1
+  fi
+  [[ "$confirm" == "yes" ]] || { echo "Aborted."; exit 0; }
+fi
 
 ARCH=$(uname -m)
 case "$ARCH" in

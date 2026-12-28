@@ -65,6 +65,7 @@ require_value() {
   [[ $# -ge 2 && -n "${2:-}" && "${2:-}" != --* ]] || die "$1 requires a value"
 }
 
+NO_WIZARD=false
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --rpc-port)        require_value "$@"; RPC_PORT="$2";   shift 2 ;;
@@ -72,6 +73,7 @@ while [[ $# -gt 0 ]]; do
     --data-dir)        require_value "$@"; DATA_DIR="$2";   shift 2 ;;
     --log-level)       require_value "$@"; LOG_LEVEL="$2";  shift 2 ;;
     --bootstrap-nodes) require_value "$@"; BOOTSTRAP="$2";  shift 2 ;;
+    --no-wizard)       NO_WIZARD=true; shift ;;
     *) warn "Unknown flag: $1"; shift ;;
   esac
 done
@@ -333,11 +335,11 @@ echo ""
 
 # ── Ask user if they want the web setup wizard ────────────────────────────────
 LAUNCH_WIZARD="${GYDS_SKIP_WIZARD:-}"
-if echo "${@}" | grep -q "\-\-no-wizard"; then
+if [[ "$NO_WIZARD" == "true" || "${NONINTERACTIVE:-0}" == "1" || ! -t 0 ]]; then
   LAUNCH_WIZARD="n"
 fi
 if [[ -z "$LAUNCH_WIZARD" ]]; then
-  read -r -p "  Launch web setup wizard now? [Y/n]: " WIZARD_REPLY
+  read -r -p "  Launch web setup wizard now? [Y/n]: " WIZARD_REPLY || WIZARD_REPLY="n"
   case "${WIZARD_REPLY,,}" in
     n|no) LAUNCH_WIZARD="n" ;;
     *)    LAUNCH_WIZARD="y" ;;

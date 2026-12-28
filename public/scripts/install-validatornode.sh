@@ -111,8 +111,11 @@ esac
 
 # ── Pre-flight: reward address ────────────────────────────────────────────────
 if [[ -z "$REWARD_ADDRESS" ]]; then
+  if [[ "${NONINTERACTIVE:-0}" == "1" || ! -t 0 ]]; then
+    die "Reward address is required: set GYDS_REWARD_ADDRESS or pass --reward-address."
+  fi
   warn "GYDS_REWARD_ADDRESS not set. Enter your GYDS wallet address for staking rewards:"
-  read -r REWARD_ADDRESS
+  read -r REWARD_ADDRESS || REWARD_ADDRESS=""
   [[ -n "$REWARD_ADDRESS" ]] || die "Reward address is required"
 fi
 log "Reward address: ${REWARD_ADDRESS}"
