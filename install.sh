@@ -55,7 +55,9 @@ select_mode() {
   MODE="$1"
 }
 
-for arg in "$@"; do
+NODE_SCRIPTS_SOURCE=""
+while [[ $# -gt 0 ]]; do
+  arg="$1"
   case "$arg" in
     --requirements|-r) select_mode requirements ;;
     --dashboard|-d)    select_mode dashboard ;;
@@ -70,15 +72,40 @@ for arg in "$@"; do
     --minimal|--no-docker|--no-go|--no-wireguard|--certbot|--pg-client-only)
       REQUIREMENT_ARGS+=("$arg") ;;
     --noninteractive|--non-interactive) NONINTERACTIVE=1 ;;
+    --node-scripts|--node-scripts-source)
+      [[ $# -ge 2 && -n "${2:-}" && "${2:-}" != --* ]] || {
+        err "--node-scripts requires a value: github owner/repo (e.g. hc172808/gyds-explorer), a repo URL, or a raw scripts URL."
+        exit 1
+      }
+      NODE_SCRIPTS_SOURCE="$2"
+      shift 2
+      continue ;;
     -h|--help)
       sed -n '3,18p' "$0" | sed 's/^# //' | sed 's/^#//'
       echo "  --redeploy                 Update an existing installation"
       echo "  --noninteractive           Skip prompts (requires a mode)"
+      echo "  --node-scripts SOURCE      Optional node scripts repo (owner/repo, repo URL, or raw URL), e.g. hc172808/gyds-explorer"
       echo "  --requirements options: --minimal --no-docker --no-go --no-wireguard --certbot --pg-client-only"
       exit 0 ;;
     *) err "Unknown flag: $arg. Use --help for supported options."; exit 1 ;;
   esac
+  shift
 done
+if [[ -n "$NODE_SCRIPTS_SOURCE" ]]; then
+  GYDS_NODE_SCRIPTS_URL="$NODE_SCRIPTS_SOURCE"
+fi
+export GYDS_NODE_SCRIPTS_URL="${GYDS_NODE_SCRIPTS_URL:-}"
+
+validate_node_scripts_source() {
+  [[ -n "${GYDS_NODE_SCRIPTS_URL:-}" ]] || return 0
+  if [[ ! "${GYDS_NODE_SCRIPTS_URL}" =~ ^[A-Za-z0-9._:/@-]{1,300}$ ]]; then
+    err "GYDS_NODE_SCRIPTS_URL / --node-scripts must be a github owner/repo, a repo URL, or a raw scripts URL using only letters, digits, . _ : / @ - (max 300 characters)."
+    exit 1
+  fi
+  export GYDS_NODE_SCRIPTS_URL
+  return 0
+}
+validate_node_scripts_source
 
 [[ "$NONINTERACTIVE" =~ ^[01]$ ]] || { err "NONINTERACTIVE must be 0 or 1."; exit 1; }
 export NONINTERACTIVE
@@ -211,7 +238,7 @@ run_script() {
 # Network settings can be added later in Admin → Server Config or in .env.
 # Read them from those files (never executed, only KEY=VALUE lines) so a rerun
 # of this installer picks them up without exporting anything by hand.
-NETWORK_SETTING_KEYS=(GYDS_GENESIS_HASH GYDS_BOOTSTRAP_NODES GYDS_ALLOWED_NODES LITE_RPC_ENDPOINTS GYDS_UPSTREAM_RPC)
+NETWORK_SETTING_KEYS=(GYDS_GENESIS_HASH GYDS_BOOTSTRAP_NODES GYDS_ALLOWED_NODES LITE_RPC_ENDPOINTS GYDS_UPSTREAM_RPC GYDS_NODE_SCRIPTS_URL)
 load_saved_network_settings() {
   local app_dir="${APP_DIR:-/var/www/gydschain}" file key val wanted
   for file in "${app_dir}/gyds-config.env" "${app_dir}/.env" "${SCRIPT_DIR}/.env"; do
@@ -328,7 +355,8 @@ case "$MODE" in
     require_script "gyds-update.sh" >/dev/null ;;
 esac
 BOOTNODE_PENDING=0
-network_settings_apply && load_saved_network_settings
+load_saved_network_settings
+validate_node_scripts_source
 prompt_all_configuration
 validate_all_configuration
 
@@ -514,6 +542,13 @@ if [[ "$MODE" == "requirements" ]]; then
   echo "  sudo bash \"$SCRIPT_DIR/install.sh\" --dashboard"
 else
   log "Installation complete — $(date '+%Y-%m-%d %H:%M:%S')"
+  if [[ "$MODE" == "dashboard" || "$MODE" == "all" ]]; then
+    info "Nodes can be installed now or later from Admin → Node Installer, or by rerunning:"
+    echo "  sudo bash \"$SCRIPT_DIR/install.sh\" --fullnode   # also --litenode --validator --rpc --bootnode --genesis"
+    if [[ -n "${GYDS_NODE_SCRIPTS_URL:-}" ]]; then
+      info "Node scripts source: $GYDS_NODE_SCRIPTS_URL (editable later in Admin → Server Config)"
+    fi
+  fi
 fi
 # Only modes that sourced install-credentials.sh define gyds_record_node_keys;
 # a GYDS_CREDENTIALS_FILE inherited from the environment must not crash

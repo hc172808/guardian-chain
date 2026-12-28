@@ -5,6 +5,13 @@
 
 set -e
 
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+if [[ -r "${SCRIPT_DIR}/apt-helpers.sh" ]]; then
+  # shellcheck source=/dev/null
+  source "${SCRIPT_DIR}/apt-helpers.sh"
+fi
+declare -F apt_update_safe >/dev/null 2>&1 || apt_update_safe() { DEBIAN_FRONTEND=noninteractive apt-get update -qq; }
+
 DOMAIN="${1:-rpc.netlifegy.com}"
 BACKEND_PORT="${BACKEND_PORT:-8545}"
 WS_PORT="${WS_PORT:-$BACKEND_PORT}"
@@ -35,7 +42,7 @@ log "Domain      : $DOMAIN"
 log "Backend RPC : localhost:$BACKEND_PORT"
 log "Backend WS  : localhost:$WS_PORT"
 
-command -v nginx    >/dev/null 2>&1 || { apt-get update -qq && apt-get install -y nginx; }
+command -v nginx    >/dev/null 2>&1 || { apt_update_safe && apt-get install -y nginx; }
 command -v certbot  >/dev/null 2>&1 || { apt-get install -y certbot python3-certbot-nginx; }
 
 CONF="/etc/nginx/sites-available/${DOMAIN}"

@@ -34,6 +34,26 @@ banner() { echo -e "${BOLD}${CYAN}$*${NC}"; }
 # ─── Root check ───────────────────────────────────────────────────────────────
 [[ $EUID -eq 0 ]] || { err "Run as root:  sudo bash $0 $*"; exit 1; }
 
+# ─── Shared apt repository helpers ────────────────────────────────────────────
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+APT_HELPERS=""
+for _candidate in \
+  "${SCRIPT_DIR}/../public/scripts/apt-helpers.sh" \
+  "${SCRIPT_DIR}/public/scripts/apt-helpers.sh" \
+  "${SCRIPT_DIR}/apt-helpers.sh"; do
+  [[ -r "$_candidate" ]] && { APT_HELPERS="$_candidate"; break; }
+done
+if [[ -n "$APT_HELPERS" ]]; then
+  # shellcheck source=/dev/null
+  source "$APT_HELPERS"
+fi
+if ! declare -F apt_update_safe >/dev/null 2>&1; then
+  apt_update_safe() { DEBIAN_FRONTEND=noninteractive apt-get update -qq; }
+  apt_pgdg_setup() { return 1; }
+  apt_key_install() { return 1; }
+  apt_codename() { lsb_release -cs 2>/dev/null || return 1; }
+fi
+
 # ─── Argument parsing ─────────────────────────────────────────────────────────
 INSTALL_DOCKER=true
 INSTALL_GO=true
@@ -90,7 +110,7 @@ detect_os() {
 }
 pkg_update() {
   case "$PKG_FAMILY" in
-    debian) export DEBIAN_FRONTEND=noninteractive; apt-get update -qq ;;
+    debian) export DEBIAN_FRONTEND=noninteractive; apt_update_safe ;;
     rhel) dnf makecache -q 2>/dev/null || yum makecache -q ;;
     fedora) dnf makecache -q ;;
     arch) pacman -Sy --noconfirm ;;
@@ -112,16 +132,17 @@ if $PG_CLIENT_ONLY; then
   pkg_update 2>/dev/null || true
   case "$PKG_FAMILY" in
     debian)
-      # Add the official PostgreSQL apt repo so we get the latest client
+      # Add the official PostgreSQL apt repo so we get the latest client;
+      # fall back to the distribution client when the repo is unavailable.
       if ! command -v psql &>/dev/null; then
-        install -d /usr/share/postgresql-common/pgdg
-        curl -fsSL https://www.postgresql.org/media/keys/ACCC4CF8.asc \
-          | gpg --dearmor -o /usr/share/postgresql-common/pgdg/apt.postgresql.org.gpg 2>/dev/null
-        echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.gpg] \
-https://apt.postgresql.org/pub/repos/apt $(lsb_release -cs)-pgdg main" \
-          > /etc/apt/sources.list.d/pgdg.list
-        apt-get update -qq 2>/dev/null
-        DEBIAN_FRONTEND=noninteractive apt-get install -y -qq postgresql-client-16
+        if apt_pgdg_setup && apt_update_safe && \
+            DEBIAN_FRONTEND=noninteractive apt-get install -y -qq postgresql-client-16; then
+          :
+        else
+          warn "PostgreSQL apt repository unavailable; installing the distribution postgresql-client instead."
+          apt_update_safe || true
+          DEBIAN_FRONTEND=noninteractive apt-get install -y -qq postgresql-client
+        fi
       fi
       ;;
     rhel|fedora)
@@ -180,12 +201,17 @@ pkg_install() {
 pkg_installed() { command -v "$1" &>/dev/null || dpkg -l "$1" &>/dev/null 2>&1 || rpm -q "$1" &>/dev/null 2>&1; }
 
 # ─── Banner ───────────────────────────────────────────────────────────────────
+BANNER_EXTRA=""
+[[ "$INSTALL_GO" == "true" ]]        && BANNER_EXTRA+=", Go ${GO_VERSION}"
+[[ "$INSTALL_DOCKER" == "true" ]]    && BANNER_EXTRA+=", Docker CE"
+[[ "$INSTALL_WIREGUARD" == "true" ]] && BANNER_EXTRA+=", WireGuard"
+[[ "$INSTALL_CERTBOT" == "true" ]]   && BANNER_EXTRA+=", certbot"
 banner "
 ╔══════════════════════════════════════════════════════════════════════╗
 ║   ChainCore / GYDSchain — Requirements Installer v2.0.0             ║
 ║   OS: ${OS_ID:-unknown} ${OS_VERSION:-} (family: ${PKG_FAMILY})
-║   Packages: Node.js ${NODE_MAJOR} LTS, npm, PM2, PostgreSQL 16,     ║
-║             Nginx, UFW, fail2ban${INSTALL_GO:+, Go ${GO_VERSION}}${INSTALL_DOCKER:+, Docker CE}${INSTALL_WIREGUARD:+, WireGuard}${INSTALL_CERTBOT:+, certbot}
+║   Packages: Node.js ${NODE_MAJOR} LTS, npm, PM2, PostgreSQL 16,      ║
+║             Nginx, UFW, fail2ban${BANNER_EXTRA}
 ╚══════════════════════════════════════════════════════════════════════╝"
 
 if [[ "$NONINTERACTIVE" != "1" ]]; then
@@ -196,10 +222,10 @@ if [[ "$NONINTERACTIVE" != "1" ]]; then
   echo "    ✔ PostgreSQL 16 (database)"
   echo "    ✔ Nginx (web / reverse proxy)"
   echo "    ✔ UFW firewall + fail2ban"
-  $INSTALL_GO       && echo "    ✔ Go ${GO_VERSION} (blockchain node toolchain)"
-  $INSTALL_DOCKER   && echo "    ✔ Docker CE + Docker Compose v2 (containerised nodes)"
-  $INSTALL_WIREGUARD && echo "    ✔ WireGuard (VPN mesh)"
-  $INSTALL_CERTBOT  && echo "    ✔ Certbot (Let's Encrypt SSL)"
+  if [[ "$INSTALL_GO" == "true" ]]; then echo "    ✔ Go ${GO_VERSION} (blockchain node toolchain)"; fi
+  if [[ "$INSTALL_DOCKER" == "true" ]]; then echo "    ✔ Docker CE + Docker Compose v2 (containerised nodes)"; fi
+  if [[ "$INSTALL_WIREGUARD" == "true" ]]; then echo "    ✔ WireGuard (VPN mesh)"; fi
+  if [[ "$INSTALL_CERTBOT" == "true" ]]; then echo "    ✔ Certbot (Let's Encrypt SSL)"; fi
   echo ""
   read -rp "  Continue? (y/N) " -n 1 reply; echo
   [[ "$reply" =~ ^[Yy]$ ]] || { echo "Aborted."; exit 0; }
@@ -215,7 +241,7 @@ echo "=== GYDSchain requirements install: $(date) ===" >> "$INSTALL_LOG"
 step "1 — Core system packages"
 pkg_update 2>>"$INSTALL_LOG"
 
-CORE_PKGS="git curl wget openssl jq unzip logrotate ca-certificates gnupg lsb-release"
+CORE_PKGS="git curl wget openssl jq unzip logrotate ca-certificates gnupg lsb-release sudo"
 
 case "$PKG_FAMILY" in
   debian)
@@ -245,8 +271,16 @@ step "2 — Node.js ${NODE_MAJOR} LTS"
 install_nodejs_debian() {
   if ! command -v node &>/dev/null || [[ "$(node --version 2>/dev/null | cut -d. -f1 | tr -d v)" -lt "$NODE_MAJOR" ]]; then
     info "Adding NodeSource repository for Node.js ${NODE_MAJOR}..."
-    curl -fsSL "https://deb.nodesource.com/setup_${NODE_MAJOR}.x" | bash - 2>>"$INSTALL_LOG"
-    DEBIAN_FRONTEND=noninteractive apt-get install -y -qq nodejs 2>>"$INSTALL_LOG"
+    if curl -fsSL --retry 2 --connect-timeout 15 --max-time 60 \
+        "https://deb.nodesource.com/setup_${NODE_MAJOR}.x" -o /tmp/gyds-nodesource-setup.sh 2>>"$INSTALL_LOG"; then
+      bash /tmp/gyds-nodesource-setup.sh 2>>"$INSTALL_LOG" || warn "NodeSource setup reported an issue; retrying with repaired apt sources."
+      rm -f /tmp/gyds-nodesource-setup.sh
+      apt_update_safe || true
+      DEBIAN_FRONTEND=noninteractive apt-get install -y -qq nodejs 2>>"$INSTALL_LOG"
+    else
+      warn "Could not download the NodeSource setup script; installing the distribution nodejs instead."
+      DEBIAN_FRONTEND=noninteractive apt-get install -y -qq nodejs npm 2>>"$INSTALL_LOG" || true
+    fi
   else
     info "Node.js $(node --version) already installed and meets minimum version"
   fi
@@ -297,14 +331,13 @@ step "4 — PostgreSQL 16"
 install_postgres_debian() {
   if ! command -v psql &>/dev/null || [[ "$(psql --version 2>/dev/null | awk '{print $3}' | cut -d. -f1)" -lt 14 ]]; then
     info "Adding official PostgreSQL apt repository..."
-    install -d /usr/share/postgresql-common/pgdg
-    curl -fsSL https://www.postgresql.org/media/keys/ACCC4CF8.asc \
-      | gpg --dearmor -o /usr/share/postgresql-common/pgdg/apt.postgresql.org.gpg 2>>"$INSTALL_LOG"
-    echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.gpg] \
-https://apt.postgresql.org/pub/repos/apt $(lsb_release -cs)-pgdg main" \
-      > /etc/apt/sources.list.d/pgdg.list
-    apt-get update -qq 2>>"$INSTALL_LOG"
-    DEBIAN_FRONTEND=noninteractive apt-get install -y -qq postgresql-16 postgresql-client-16 2>>"$INSTALL_LOG"
+    if apt_pgdg_setup && apt_update_safe && \
+        DEBIAN_FRONTEND=noninteractive apt-get install -y -qq postgresql-16 postgresql-client-16 2>>"$INSTALL_LOG"; then
+      return 0
+    fi
+    warn "PostgreSQL 16 from the official apt repository is unavailable; installing the distribution packages instead."
+    apt_update_safe || true
+    DEBIAN_FRONTEND=noninteractive apt-get install -y -qq postgresql postgresql-contrib 2>>"$INSTALL_LOG"
   else
     info "PostgreSQL $(psql --version | awk '{print $3}') already installed"
   fi
@@ -478,17 +511,23 @@ if $INSTALL_DOCKER; then
     case "$PKG_FAMILY" in
       debian)
         info "Adding Docker official GPG key and repository..."
-        install -m 0755 -d /etc/apt/keyrings
-        curl -fsSL https://download.docker.com/linux/"${OS_ID}"/gpg \
-          | gpg --dearmor -o /etc/apt/keyrings/docker.gpg 2>>"$INSTALL_LOG"
-        chmod a+r /etc/apt/keyrings/docker.gpg
-        echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.gpg] \
-https://download.docker.com/linux/${OS_ID} $(lsb_release -cs) stable" \
-          > /etc/apt/sources.list.d/docker.list
-        apt-get update -qq 2>>"$INSTALL_LOG"
-        DEBIAN_FRONTEND=noninteractive apt-get install -y -qq \
-          docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin \
-          2>>"$INSTALL_LOG"
+        DOCKER_CODENAME="$(apt_codename || true)"
+        if [[ -n "$DOCKER_CODENAME" ]] && \
+            apt_key_install "https://download.docker.com/linux/${OS_ID}/gpg" /etc/apt/keyrings/docker.gpg && \
+            echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.gpg] https://download.docker.com/linux/${OS_ID} ${DOCKER_CODENAME} stable" \
+              > /etc/apt/sources.list.d/docker.list && \
+            apt_update_safe && \
+            DEBIAN_FRONTEND=noninteractive apt-get install -y -qq \
+              docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin \
+              2>>"$INSTALL_LOG"; then
+          :
+        else
+          warn "Docker official repository unavailable; trying the distribution Docker packages."
+          rm -f /etc/apt/sources.list.d/docker.list
+          apt_update_safe || true
+          DEBIAN_FRONTEND=noninteractive apt-get install -y -qq docker.io docker-compose-v2 \
+            2>>"$INSTALL_LOG" || warn "Docker could not be installed; native node installs still work."
+        fi
         ;;
       rhel|fedora)
         dnf config-manager --add-repo https://download.docker.com/linux/centos/docker-ce.repo \
@@ -530,7 +569,11 @@ if $INSTALL_WIREGUARD; then
   else
     case "$PKG_FAMILY" in
       debian)
-        DEBIAN_FRONTEND=noninteractive apt-get install -y -qq wireguard wireguard-tools 2>>"$INSTALL_LOG"
+        # Ubuntu 20.04+ ships the WireGuard kernel module; only the userspace
+        # tools are needed. Installing the 'wireguard' metapackage would pull
+        # wireguard-dkms, kernel headers and initramfs tooling (slow and can
+        # fail on hardened kernels).
+        DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends wireguard-tools 2>>"$INSTALL_LOG"
         ;;
       rhel)
         dnf install -y -q wireguard-tools 2>>"$INSTALL_LOG" || \
@@ -633,9 +676,9 @@ echo -e "    npm       $(npm --version 2>/dev/null)"
 echo -e "    PM2       $(pm2 --version 2>/dev/null | tail -1)"
 echo -e "    PostgreSQL $(psql --version 2>/dev/null | awk '{print $3}')"
 echo -e "    Nginx     $(nginx -v 2>&1 | grep -o 'nginx/[0-9.]*')"
-$INSTALL_GO && echo -e "    Go        $(/usr/local/go/bin/go version 2>/dev/null | awk '{print $3}' | tr -d go || echo 'n/a')"
-$INSTALL_DOCKER && echo -e "    Docker    $(docker --version 2>/dev/null | awk '{print $3}' | tr -d , || echo 'n/a')"
-$INSTALL_WIREGUARD && echo -e "    WireGuard $(wg --version 2>/dev/null || echo 'installed')"
+if [[ "$INSTALL_GO" == "true" ]]; then echo -e "    Go        $(/usr/local/go/bin/go version 2>/dev/null | awk '{print $3}' | tr -d go || echo 'n/a')"; fi
+if [[ "$INSTALL_DOCKER" == "true" ]]; then echo -e "    Docker    $(docker --version 2>/dev/null | awk '{print $3}' | tr -d , || echo 'n/a')"; fi
+if [[ "$INSTALL_WIREGUARD" == "true" ]]; then echo -e "    WireGuard $(wg --version 2>/dev/null || echo 'installed')"; fi
 echo ""
 echo -e "  ${CYAN}Next steps:${NC}"
 echo -e "    1. Run the full deploy script:"

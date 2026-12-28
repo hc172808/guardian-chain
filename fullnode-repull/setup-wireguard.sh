@@ -16,6 +16,14 @@
 # ══════════════════════════════════════════════════════════════
 set -euo pipefail
 
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+for _helper in \
+  "${SCRIPT_DIR}/../public/scripts/apt-helpers.sh" \
+  "${SCRIPT_DIR}/apt-helpers.sh"; do
+  [[ -r "$_helper" ]] && { source "$_helper"; break; }
+done
+declare -F apt_update_safe >/dev/null 2>&1 || apt_update_safe() { DEBIAN_FRONTEND=noninteractive apt-get update -qq; }
+
 WG_IFACE="wg0"
 WG_PORT="${WG_PORT:-51820}"
 SERVER_PUBKEY="${SERVER_PUBKEY:-}"
@@ -56,7 +64,7 @@ err()  { echo "[$(date '+%H:%M:%S')] ERROR: $*" >&2; exit 1; }
 # ── Install ───────────────────────────────────────────────────
 log "Installing WireGuard..."
 if ! command -v wg &>/dev/null; then
-  command -v apt-get &>/dev/null && apt-get update -qq && apt-get install -y wireguard wireguard-tools resolvconf
+  command -v apt-get &>/dev/null && apt_update_safe && apt-get install -y wireguard wireguard-tools resolvconf
   command -v dnf     &>/dev/null && dnf install -y wireguard-tools
   command -v yum     &>/dev/null && yum install -y epel-release && yum install -y wireguard-tools
 fi

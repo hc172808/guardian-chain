@@ -89,6 +89,22 @@ echo ""
 # ─── Locate source dir ───────────────────────────────────────────────────────
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
+# Shared apt repository helpers (repair/disable broken third-party repos).
+APT_HELPERS=""
+for _candidate in \
+  "${REPO_ROOT}/public/scripts/apt-helpers.sh" \
+  "${SCRIPT_DIR}/../public/scripts/apt-helpers.sh" \
+  "${SCRIPT_DIR}/public/scripts/apt-helpers.sh"; do
+  [[ -r "$_candidate" ]] && { APT_HELPERS="$_candidate"; break; }
+done
+if [[ -n "$APT_HELPERS" ]]; then
+  # shellcheck source=/dev/null
+  source "$APT_HELPERS"
+fi
+if ! declare -F apt_update_safe >/dev/null 2>&1; then
+  apt_update_safe() { DEBIAN_FRONTEND=noninteractive apt-get update -qq; }
+  apt_pgdg_setup() { return 1; }
+fi
 SRC_DIR_OVERRIDE="${SRC_DIR:-}"
 SRC_DIR="${SRC_DIR_OVERRIDE:-$REPO_ROOT/node-fixes/fullnode}"
 BUILD_BINARY=true
@@ -98,7 +114,7 @@ log "Bundled local fullnode source path: $SRC_DIR"
 header "Step 1/8 — System Update & Core Packages"
 # ═════════════════════════════════════════════════════════════════════════════
 export DEBIAN_FRONTEND=noninteractive
-apt-get update -qq
+apt_update_safe || { err "apt-get update failed. Fix or remove the failing apt source above and rerun."; exit 1; }
 apt-get upgrade -y -qq
 apt-get install -y -qq \
   build-essential git curl wget jq ufw fail2ban unzip openssl ca-certificates \

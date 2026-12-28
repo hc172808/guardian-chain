@@ -51,6 +51,16 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SCHEMA_FILE="${SCRIPT_DIR}/gydschain-schema.sql"
 OUTPUT_ENV="/opt/gydschain/.env.production"
 
+# Shared apt repository helpers (repair/disable broken third-party repos).
+if [[ -r "${SCRIPT_DIR}/apt-helpers.sh" ]]; then
+  # shellcheck source=/dev/null
+  source "${SCRIPT_DIR}/apt-helpers.sh"
+fi
+if ! declare -F apt_update_safe >/dev/null 2>&1; then
+  apt_update_safe() { DEBIAN_FRONTEND=noninteractive apt-get update -qq; }
+  apt_pgdg_setup() { return 1; }
+fi
+
 mkdir -p /opt/gydschain
 
 # ─── Banner ────────────────────────────────────────────────
@@ -64,18 +74,20 @@ echo -e "${NC}"
 # ═══ 1/6 — System packages ═══════════════════════════════
 step "1/6 — System packages"
 export DEBIAN_FRONTEND=noninteractive
-apt-get update -qq
+apt_update_safe || err "apt-get update failed. Fix or remove the failing apt source above and rerun."
 apt-get install -y -qq curl ca-certificates gnupg lsb-release nginx certbot python3-certbot-nginx ufw fail2ban
 
 # ═══ 2/6 — PostgreSQL 16 ══════════════════════════════════
 step "2/6 — PostgreSQL 16"
 if ! command -v psql &>/dev/null || [[ $(psql --version | grep -oP '\d+' | head -1) -lt 16 ]]; then
   info "Installing PostgreSQL 16..."
-  curl -fsSL https://www.postgresql.org/media/keys/ACCC4CF8.asc | gpg --dearmor -o /usr/share/keyrings/postgresql.gpg
-  echo "deb [signed-by=/usr/share/keyrings/postgresql.gpg] https://apt.postgresql.org/pub/repos/apt $(lsb_release -cs)-pgdg main" \
-    > /etc/apt/sources.list.d/pgdg.list
-  apt-get update -qq
-  apt-get install -y -qq postgresql-16 postgresql-client-16
+  if apt_pgdg_setup && apt_update_safe && apt-get install -y -qq postgresql-16 postgresql-client-16; then
+    log "PostgreSQL 16 installed"
+  else
+    warn "PostgreSQL 16 apt repository unavailable; installing the distribution PostgreSQL packages instead."
+    apt_update_safe || true
+    apt-get install -y -qq postgresql postgresql-contrib
+  fi
 else
   log "PostgreSQL already installed: $(psql --version)"
 fi

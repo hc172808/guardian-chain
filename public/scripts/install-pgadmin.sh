@@ -20,6 +20,18 @@
 # ============================================================
 set -euo pipefail
 
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# Shared apt repository helpers (repair/disable broken third-party repos).
+if [[ -r "${SCRIPT_DIR}/apt-helpers.sh" ]]; then
+  # shellcheck source=/dev/null
+  source "${SCRIPT_DIR}/apt-helpers.sh"
+fi
+if ! declare -F apt_update_safe >/dev/null 2>&1; then
+  apt_update_safe() { DEBIAN_FRONTEND=noninteractive apt-get update -qq; }
+  apt_key_install() { return 1; }
+  apt_codename() { lsb_release -cs 2>/dev/null || return 1; }
+fi
+
 GREEN='\033[0;32m'; YELLOW='\033[1;33m'; RED='\033[0;31m'
 CYAN='\033[0;36m'; BOLD='\033[1m'; NC='\033[0m'
 log()  { echo -e "${GREEN}[✓]${NC} $*"; }
@@ -43,17 +55,22 @@ mkdir -p /opt/gydschain
 # ═══ 1/4 — Install pgAdmin 4 web ═══════════════════════════
 step "1/4 — Install pgAdmin 4 (web)"
 export DEBIAN_FRONTEND=noninteractive
-apt-get update -qq
+apt_update_safe || err "apt-get update failed. Fix or remove the failing apt source above and rerun."
 apt-get install -y -qq curl ca-certificates gnupg apache2-utils >/dev/null
 
 if ! command -v /usr/pgadmin4/bin/setup-web.sh &>/dev/null; then
-  curl -fsSL https://www.pgadmin.org/static/packages_pgadmin_org.pub \
-    | gpg --dearmor -o /usr/share/keyrings/packages-pgadmin-org.gpg
-  echo "deb [signed-by=/usr/share/keyrings/packages-pgadmin-org.gpg] https://ftp.postgresql.org/pub/pgadmin/pgadmin4/apt/$(lsb_release -cs) pgadmin4 main" \
-    > /etc/apt/sources.list.d/pgadmin4.list
-  apt-get update -qq
-  apt-get install -y -qq pgadmin4-web || err "pgAdmin package install failed"
-  log "pgAdmin 4 installed"
+  PGADMIN_CODENAME="$(apt_codename || true)"
+  if [[ -n "$PGADMIN_CODENAME" ]] && \
+      apt_key_install https://www.pgadmin.org/static/packages_pgadmin_org.pub /usr/share/keyrings/packages-pgadmin-org.gpg && \
+      echo "deb [signed-by=/usr/share/keyrings/packages-pgadmin-org.gpg] https://ftp.postgresql.org/pub/pgadmin/pgadmin4/apt/${PGADMIN_CODENAME} pgadmin4 main" \
+        > /etc/apt/sources.list.d/pgadmin4.list && \
+      apt_update_safe && \
+      apt-get install -y -qq pgadmin4-web; then
+    log "pgAdmin 4 installed"
+  else
+    rm -f /etc/apt/sources.list.d/pgadmin4.list
+    err "pgAdmin package install failed"
+  fi
 else
   info "pgAdmin 4 already installed — reconfiguring"
 fi

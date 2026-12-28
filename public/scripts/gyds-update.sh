@@ -292,7 +292,7 @@ if [[ "$PKG_CHANGED" -gt 0 ]] || [[ ! -d "$APP_DIR/node_modules" ]]; then
     info "package.json changed — updating npm packages..."
     cd "$APP_DIR"
     npm config set registry https://registry.npmjs.org/ 2>/dev/null || true
-    npm install --legacy-peer-deps 2>&1 | tail -8 | tee_log
+    NODE_ENV=development npm install --include=dev --legacy-peer-deps 2>&1 | tail -8 | tee_log
     ok "Packages updated"
 else
     ok "package.json unchanged — skipping npm install"

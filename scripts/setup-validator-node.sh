@@ -361,7 +361,7 @@ header "Step 6/7 — WireGuard VPN"
 # ═══════════════════════════════════════════════════════════════════════════════
 if [[ "$ENABLE_WG" == "true" ]]; then
   if ! command -v wg >/dev/null; then
-    apt-get install -y -qq wireguard wireguard-tools 2>/dev/null || true
+    apt-get install -y -qq --no-install-recommends wireguard-tools 2>/dev/null || true
   fi
 
   WG_KEY_FILE="$GYDS_HOME/keys/wg.key"

@@ -28,6 +28,10 @@ class InstallerTests(unittest.TestCase):
             ROOT / "public/scripts/node-source-preflight.sh",
             self.root / "public/scripts/node-source-preflight.sh",
         )
+        shutil.copy(
+            ROOT / "public/scripts/apt-helpers.sh",
+            self.root / "public/scripts/apt-helpers.sh",
+        )
         for role, module in {
             "fullnode": "github.com/gydschain/fullnode",
             "rpcnode": "github.com/gydschain/rpcnode",
@@ -466,6 +470,73 @@ class InstallerTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout.split(), ["24", "24", "64", "32", "20"])
         self.assertEqual(creds.stat().st_mode & 0o777, 0o600)
+
+    def test_credentials_helper_preserves_process_umask(self):
+        helper = ROOT / "public/scripts/install-credentials.sh"
+        creds = self.root / "umask-creds.env"
+        command = (
+            'set -euo pipefail; umask 022; source "$1"; '
+            'GYDS_CREDENTIALS_FILE="$2"; gyds_load_or_create_credentials test; '
+            'umask; stat -c %a "$2"'
+        )
+        result = subprocess.run(
+            [shutil.which("bash"), "-c", command, "creds-umask", str(helper), str(creds)],
+            capture_output=True, text=True, timeout=10,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.split(), ["0022", "600"])
+
+    def test_dashboard_exports_node_scripts_source_to_deploy(self):
+        self.stub("requirements.sh")
+        self.stub("env-file.sh")
+        self.stub("deploy-dashboard.sh")
+        self.stub_credentials()
+        result = self.run_install(
+            "--dashboard", "--noninteractive", "--node-scripts", "hc172808/gyds-explorer",
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("Node scripts source: hc172808/gyds-explorer", result.stdout)
+
+    def test_dashboard_passes_node_scripts_env_to_deploy(self):
+        self.stub("requirements.sh")
+        self.stub("env-file.sh")
+        (self.root / "public/scripts/deploy-dashboard.sh").write_text(
+            '#!/usr/bin/env bash\n'
+            'printf "deploy-dashboard.sh|%s\\n" "${GYDS_NODE_SCRIPTS_URL:-unset}" >> "$EVENTS"\n'
+        )
+        self.stub_credentials()
+        result = self.run_install(
+            "--dashboard", "--noninteractive", "--node-scripts", "hc172808/gyds-explorer",
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("deploy-dashboard.sh|hc172808/gyds-explorer", self.events.read_text())
+
+    def test_saved_node_scripts_source_is_loaded(self):
+        self.stub("requirements.sh")
+        self.stub("env-file.sh")
+        (self.root / "public/scripts/deploy-dashboard.sh").write_text(
+            '#!/usr/bin/env bash\n'
+            'printf "deploy-dashboard.sh|%s\\n" "${GYDS_NODE_SCRIPTS_URL:-unset}" >> "$EVENTS"\n'
+        )
+        self.stub_credentials()
+        app = self.root / "app"
+        app.mkdir()
+        (app / "gyds-config.env").write_text("GYDS_NODE_SCRIPTS_URL=hc172808/gyds-explorer\n")
+        result = self.run_install("--dashboard", "--noninteractive", env={"APP_DIR": str(app)})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("deploy-dashboard.sh|hc172808/gyds-explorer", self.events.read_text())
+
+    def test_invalid_node_scripts_source_rejected(self):
+        result = self.run_install("--dashboard", "--node-scripts", "bad source;rm")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("--node-scripts", result.stderr)
+        self.assert_no_children()
+
+    def test_node_scripts_option_requires_value(self):
+        result = self.run_install("--dashboard", "--node-scripts")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("requires a value", result.stderr)
+        self.assert_no_children()
 
     def test_env_helpers_copy_and_merge_without_overwriting_existing_values(self):
         helper = ROOT / "public/scripts/env-file.sh"

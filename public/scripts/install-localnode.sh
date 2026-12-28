@@ -112,7 +112,7 @@ log "Detected local IP: ${LOCAL_IP}"
 # ── Step 1: System packages ───────────────────────────────────────────────────
 step "1/8  System packages"
 export DEBIAN_FRONTEND=noninteractive
-apt-get update -qq
+apt_update_safe
 apt-get install -y -qq \
   build-essential git curl wget jq \
   ufw fail2ban nginx openssl \
@@ -164,7 +164,11 @@ if ! id "${GYDS_USER}" &>/dev/null; then
   useradd -r -s /usr/sbin/nologin -d "${GYDS_HOME}" "${GYDS_USER}"
 fi
 mkdir -p "${DATA_DIR}" "${GYDS_HOME}/config" "${LOG_DIR}" "${DASHBOARD_DIR}"
-chown -R "${GYDS_USER}:${GYDS_USER}" "${DATA_DIR}" "${GYDS_HOME}/config" "${LOG_DIR}"
+chown -R "${GYDS_USER}:${GYDS_USER}" "${DATA_DIR}" "${GYDS_HOME}/config"
+# /var/log/gydschain is shared with the dashboard API (PM2) and other nodes;
+# only take ownership of this node's own log file, never the directory.
+touch "${LOG_DIR}/${NODE_TYPE}.log"
+chown "${GYDS_USER}:${GYDS_USER}" "${LOG_DIR}/${NODE_TYPE}.log"
 if [[ -d "${GYDS_HOME}/data" && "${DATA_DIR}" != "${GYDS_HOME}/data" ]]; then
   warn "Canonical data uses ${DATA_DIR}; legacy data at ${GYDS_HOME}/data is untouched. Back up first; a fresh sync may be required."
 fi

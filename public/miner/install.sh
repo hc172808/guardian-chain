@@ -13,6 +13,14 @@
 #   - Logs:      journalctl -u gyds-miner -f
 set -euo pipefail
 
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+for _helper in \
+  "${SCRIPT_DIR}/../scripts/apt-helpers.sh" \
+  "${SCRIPT_DIR}/apt-helpers.sh"; do
+  [[ -r "$_helper" ]] && { source "$_helper"; break; }
+done
+declare -F apt_update_safe >/dev/null 2>&1 || apt_update_safe() { DEBIAN_FRONTEND=noninteractive apt-get update -qq; }
+
 INSTALL_DIR="/opt/gyds-miner"
 SERVICE_NAME="gyds-miner"
 NODE_MAJOR="20"
@@ -28,7 +36,7 @@ echo "== GYDS Miner installer =="
 # ── 1. Install Node.js if missing/old ───────────────────────────────────────
 if ! command -v node >/dev/null 2>&1 || [ "$(node -v | sed 's/v//' | cut -d. -f1)" -lt "$NODE_MAJOR" ]; then
   echo "-- Installing Node.js ${NODE_MAJOR}.x --"
-  apt-get update -y
+  apt_update_safe
   apt-get install -y --no-install-recommends curl ca-certificates gnupg
   curl -fsSL "https://deb.nodesource.com/setup_${NODE_MAJOR}.x" | bash -
   apt-get install -y nodejs build-essential

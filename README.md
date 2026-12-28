@@ -93,6 +93,7 @@ Change this after first login.
 | Variable | Description |
 |---|---|
 | `GYDS_BOOTSTRAP_NODES` | Comma-separated enode:// bootstrap node URIs |
+| `GYDS_NODE_SCRIPTS_URL` | Optional node scripts source for the dashboard Node Installer: a GitHub `owner/repo` (for example `hc172808/gyds-explorer`), a GitHub repo URL, or a raw scripts base URL. Leave blank to use the bundled guardian-chain scripts. Also settable with `install.sh --node-scripts <source>`. |
 
 > All optional vars can be set without restarting the app manually — use **Admin → Server Config** and click **Save & Apply**. The panel writes to both `.env` and `gyds-config.env` and triggers a PM2 restart automatically in production.
 

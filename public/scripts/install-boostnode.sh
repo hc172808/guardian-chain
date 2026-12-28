@@ -67,7 +67,7 @@ esac
 # ─── 1. System packages ──────────────────────────────────────────────────────
 log "[1/6] Installing system packages..."
 export DEBIAN_FRONTEND=noninteractive
-apt-get update -qq
+apt_update_safe
 apt-get install -y --no-install-recommends build-essential git curl wget jq ufw fail2ban nginx certbot python3-certbot-nginx ca-certificates openssl
 
 # ─── 2. Go ───────────────────────────────────────────────────────────────────

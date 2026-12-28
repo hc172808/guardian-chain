@@ -7696,6 +7696,7 @@ export function registerRoutes(expressApp: Express) {
     'SMTP_HOST', 'SMTP_PORT', 'SMTP_USER', 'SMTP_FROM',
     'WHATSAPP_PHONE_ID',
     'GYDS_BOOTSTRAP_NODES',
+    'GYDS_NODE_SCRIPTS_URL',
     'GYDS_RPC_URL', 'GYDS_RPC_BACKUP_URLS', 'GYDS_LOCAL_RPC_URL',
     'GYDS_SWAP_WGYDS_ADDRESS', 'GYDS_SWAP_FACTORY_ADDRESS',
     'GYDS_SWAP_ROUTER_ADDRESS', 'GYDS_SWAP_FARM_ADDRESS',
@@ -7795,6 +7796,12 @@ export function registerRoutes(expressApp: Express) {
         }
         treasuryRecipients.set(normalized, key);
       }
+      const nodeScriptsSource = toSave['GYDS_NODE_SCRIPTS_URL'];
+      if (nodeScriptsSource && !/^[A-Za-z0-9._:/@-]{1,300}$/.test(nodeScriptsSource)) {
+        return res.status(400).json({
+          error: 'Node scripts source must be a github owner/repo (e.g. hc172808/gyds-explorer), a repo URL, or a raw scripts URL.',
+        });
+      }
 
       // Write to .env
       writeEnvFile(toSave);
@@ -7828,6 +7835,7 @@ export function registerRoutes(expressApp: Express) {
       if (toSave['WHATSAPP_TOKEN'])       gydsConf['WHATSAPP_TOKEN'] = toSave['WHATSAPP_TOKEN'];
       if (toSave['WHATSAPP_PHONE_ID'])    gydsConf['WHATSAPP_PHONE_ID'] = toSave['WHATSAPP_PHONE_ID'];
       if (toSave['GYDS_BOOTSTRAP_NODES']) gydsConf['GYDS_BOOTSTRAP_NODES'] = toSave['GYDS_BOOTSTRAP_NODES'];
+      if (toSave['GYDS_NODE_SCRIPTS_URL']) gydsConf['GYDS_NODE_SCRIPTS_URL'] = toSave['GYDS_NODE_SCRIPTS_URL'];
       if (toSave['GYDS_RPC_URL'])         gydsConf['GYDS_RPC_URL'] = toSave['GYDS_RPC_URL'];
       if (toSave['GYDS_RPC_BACKUP_URLS']) gydsConf['GYDS_RPC_BACKUP_URLS'] = toSave['GYDS_RPC_BACKUP_URLS'];
       if (toSave['GYDS_LOCAL_RPC_URL'])   gydsConf['GYDS_LOCAL_RPC_URL'] = toSave['GYDS_LOCAL_RPC_URL'];

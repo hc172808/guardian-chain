@@ -18,8 +18,18 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/env-file.sh"
+# Shared apt repository helpers (repair/disable broken third-party repos such
+# as an unreadable PostgreSQL signing key).
+if [[ -r "${SCRIPT_DIR}/apt-helpers.sh" ]]; then
+  # shellcheck source=/dev/null
+  source "${SCRIPT_DIR}/apt-helpers.sh"
+fi
+if ! declare -F apt_update_safe >/dev/null 2>&1; then
+  apt_update_safe() { DEBIAN_FRONTEND=noninteractive apt-get update -qq; }
+  apt_key_install() { return 1; }
+fi
 
-RED='\033[0;31m'; GREEN='\033[0;32m'; YELLOW='\033[1;33m'; CYAN='\033[0;36m'; BOLD='\033[1m'; NC='\033[0m'
+RED='\033[0;31m'; GREEN='\033[0;32m'; YELLOW='\033[1;33m'; CYAN='\033[0;36m'; BOLD='\033[1m'; DIM='\033[2m'; NC='\033[0m'
 log()    { echo -e "${GREEN}[✓]${NC} $*"; }
 warn()   { echo -e "${YELLOW}[!]${NC} $*"; }
 err()    { echo -e "${RED}[✗]${NC} $*" >&2; }
@@ -37,6 +47,10 @@ gen_hex_secret() {
 # ─── Configuration ────────────────────────────────────────────────────────────
 APP_DIR="${APP_DIR:-/var/www/gydschain}"
 env_file_load_unset "${APP_DIR}/.env"
+# Keep the configured NODE_ENV value for rewriting .env, but do not export it:
+# an exported NODE_ENV=production makes npm skip devDependencies (including Vite),
+# which breaks the build when redeploying over an existing .env.
+export -n NODE_ENV 2>/dev/null || true
 
 SUBDOMAIN="${SUBDOMAIN-app}"                        # defaults to "app"; set empty explicitly to use DOMAIN directly
 DOMAIN="${DOMAIN:-netlifegy.com}"
@@ -80,6 +94,9 @@ SMTP_FROM="${SMTP_FROM:-}"
 WA_TOKEN="${WA_TOKEN:-}"
 WA_PHONE_ID="${WA_PHONE_ID:-}"
 GYDS_BOOTSTRAP_NODES="${GYDS_BOOTSTRAP_NODES:-}"
+# Optional custom node scripts source (for example hc172808/gyds-explorer, a
+# GitHub repo URL, or a raw scripts base URL). Empty keeps the bundled scripts.
+GYDS_NODE_SCRIPTS_URL="${GYDS_NODE_SCRIPTS_URL:-}"
 FOUNDER_PASSWORD="${FOUNDER_PASSWORD:-}"
 ADMIN_PASSWORD="${ADMIN_PASSWORD:-}"
 
@@ -241,10 +258,18 @@ if [[ "${NONINTERACTIVE:-0}" != "1" ]] && [[ -t 0 ]]; then
   prompt_opt GYDS_BOOTSTRAP_NODES "Bootstrap node(s) (comma-separated enode://...)"
 
   echo ""
+  echo -e "${YELLOW}  ▸ Node installer (optional)${NC}"
+  prompt_opt GYDS_NODE_SCRIPTS_URL "Node scripts repo or URL (e.g. hc172808/gyds-explorer; Enter for bundled scripts)"
+
+  echo ""
 fi
 
 if ! validate_bootstrap_passwords; then
   err "Configure distinct FOUNDER_PASSWORD and ADMIN_PASSWORD values through the hidden prompts or a protected non-interactive environment before installing."
+  exit 1
+fi
+if [[ -n "${GYDS_NODE_SCRIPTS_URL:-}" && ! "${GYDS_NODE_SCRIPTS_URL}" =~ ^[A-Za-z0-9._:/@-]{1,300}$ ]]; then
+  err "GYDS_NODE_SCRIPTS_URL must be a github owner/repo (e.g. hc172808/gyds-explorer), a repo URL, or a raw scripts URL."
   exit 1
 fi
 # Do not pass privileged credentials to package installers, build tools, or PM2.
@@ -293,16 +318,30 @@ fi
 # ─── Step 1: System packages ──────────────────────────────────────────────────
 step "1/8 — System packages"
 export DEBIAN_FRONTEND=noninteractive
-apt-get update -qq
+if ! apt_update_safe; then
+    err "apt-get update failed. Review the repository errors above, fix or remove the failing source, then rerun."
+    exit 1
+fi
 PKGS="git curl wget build-essential nginx postgresql postgresql-contrib ufw fail2ban jq cron"
 [[ "$USE_CERTBOT" == "1" ]] && PKGS="$PKGS certbot python3-certbot-nginx"
-apt-get install -y -qq $PKGS
-systemctl enable --now cron
+if ! apt-get install -y -qq $PKGS; then
+    err "Required system packages could not be installed. Review the apt errors above and rerun."
+    exit 1
+fi
+systemctl enable --now cron 2>/dev/null || systemctl enable cron 2>/dev/null || true
 
 if ! command -v node &>/dev/null || [[ "$(node --version | cut -d. -f1 | tr -d v)" -lt 20 ]]; then
     info "Installing Node.js 22 LTS..."
-    curl -fsSL https://deb.nodesource.com/setup_22.x | bash - 2>/dev/null
-    apt-get install -y -qq nodejs
+    if curl -fsSL --retry 2 --connect-timeout 15 --max-time 60 \
+        https://deb.nodesource.com/setup_22.x -o /tmp/gyds-nodesource-setup.sh; then
+        bash /tmp/gyds-nodesource-setup.sh >/dev/null 2>&1 || warn "NodeSource setup reported issues; continuing with the current apt sources."
+        rm -f /tmp/gyds-nodesource-setup.sh
+        apt_update_safe || true
+        apt-get install -y -qq nodejs || { err "Node.js installation failed. Install Node.js 20+ and rerun."; exit 1; }
+    else
+        err "Could not download the Node.js setup script. Check internet connectivity and rerun."
+        exit 1
+    fi
 fi
 npm install -g pm2 --silent 2>/dev/null || true
 log "Node $(node --version) | PM2 $(pm2 --version 2>/dev/null | tail -1)"
@@ -502,6 +541,13 @@ fi
 step "4/8 — Install & build"
 mkdir -p /var/log/gydschain
 id -u "$NODE_USER" &>/dev/null && chown "$NODE_USER:$NODE_USER" /var/log/gydschain || true
+# API logs must be writable by the PM2 user even if an earlier run or a node
+# installer created them under a different account.
+if id -u "$NODE_USER" &>/dev/null; then
+    for _api_log in /var/log/gydschain/api-out.log /var/log/gydschain/api-error.log; do
+        [[ -e "$_api_log" ]] && chown "$NODE_USER:$NODE_USER" "$_api_log" 2>/dev/null || true
+    done
+fi
 
 APP_URL="${APP_URL:-https://${FQDN}}"
 
@@ -563,6 +609,7 @@ fi
 [[ -n "$WA_TOKEN" ]] && env_file_set "$ENV_FILE" WHATSAPP_TOKEN "$WA_TOKEN"
 [[ -n "$WA_PHONE_ID" ]] && env_file_set "$ENV_FILE" WHATSAPP_PHONE_ID "$WA_PHONE_ID"
 [[ -n "$GYDS_BOOTSTRAP_NODES" ]] && env_file_set "$ENV_FILE" GYDS_BOOTSTRAP_NODES "$GYDS_BOOTSTRAP_NODES"
+[[ -n "$GYDS_NODE_SCRIPTS_URL" ]] && env_file_set "$ENV_FILE" GYDS_NODE_SCRIPTS_URL "$GYDS_NODE_SCRIPTS_URL"
 
 chmod 600 "$ENV_FILE"
 id -u "$NODE_USER" &>/dev/null && chown "$NODE_USER:$NODE_USER" "$ENV_FILE" || true
@@ -600,6 +647,7 @@ export -n SESSION_SECRET PG_PASS WALLET_ENCRYPTION_KEY PGADMIN_PASSWORD 2>/dev/n
   [[ -n "$WA_TOKEN"             ]] && echo "WHATSAPP_TOKEN=${WA_TOKEN}"
   [[ -n "$WA_PHONE_ID"          ]] && echo "WHATSAPP_PHONE_ID=${WA_PHONE_ID}"
   [[ -n "$GYDS_BOOTSTRAP_NODES" ]] && echo "GYDS_BOOTSTRAP_NODES=${GYDS_BOOTSTRAP_NODES}"
+  [[ -n "$GYDS_NODE_SCRIPTS_URL" ]] && echo "GYDS_NODE_SCRIPTS_URL=${GYDS_NODE_SCRIPTS_URL}"
 } > "$APP_DIR/gyds-config.env"
 chmod 600 "$APP_DIR/gyds-config.env"
 id -u "$NODE_USER" &>/dev/null && chown "$NODE_USER:$NODE_USER" "$APP_DIR/gyds-config.env" || true
@@ -643,7 +691,8 @@ fi
 # ── Install dependencies ──────────────────────────────────────────────────
 info "Running npm install — this downloads ~300 packages; 3-10 min on first run."
 info "You will see each package name scroll by (no spinner). Do NOT interrupt."
-npm install \
+NODE_ENV=development npm install \
+    --include=dev \
     --legacy-peer-deps \
     --no-audit \
     --no-fund \
@@ -890,8 +939,16 @@ if ! nginx -t; then
     err "Nginx configuration is invalid; refusing to report a successful dashboard deployment."
     exit 1
 fi
-systemctl reload nginx || systemctl restart nginx
-systemctl enable nginx
+if command -v systemctl >/dev/null 2>&1 && systemctl reload nginx 2>/dev/null; then
+    :
+elif command -v systemctl >/dev/null 2>&1 && systemctl restart nginx 2>/dev/null; then
+    :
+elif nginx -s reload 2>/dev/null; then
+    :
+else
+    nginx || true
+fi
+systemctl enable nginx 2>/dev/null || true
 log "Nginx: $FQDN → $APP_DIR/dist"
 
 # Verify the configured virtual host serves the app, not Ubuntu's default page.
@@ -947,9 +1004,14 @@ if [[ "$USE_CERTBOT" == "1" ]]; then
 elif [[ -n "$CF_TUNNEL_TOKEN" ]]; then
     info "Installing Cloudflare Tunnel..."
     if ! command -v cloudflared &>/dev/null; then
-        curl -fsSL https://pkg.cloudflare.com/cloudflare-main.gpg | tee /usr/share/keyrings/cloudflare-main.gpg > /dev/null
-        echo 'deb [signed-by=/usr/share/keyrings/cloudflare-main.gpg] https://pkg.cloudflare.com/cloudflared any main' > /etc/apt/sources.list.d/cloudflared.list
-        apt-get update -qq && apt-get install -y -qq cloudflared
+        if apt_key_install https://pkg.cloudflare.com/cloudflare-main.gpg /usr/share/keyrings/cloudflare-main.gpg && \
+            echo 'deb [signed-by=/usr/share/keyrings/cloudflare-main.gpg] https://pkg.cloudflare.com/cloudflared any main' > /etc/apt/sources.list.d/cloudflared.list && \
+            apt_update_safe && apt-get install -y -qq cloudflared; then
+            :
+        else
+            rm -f /etc/apt/sources.list.d/cloudflared.list
+            warn "Cloudflare Tunnel package install failed; install cloudflared manually if TLS tunneling is needed."
+        fi
     fi
     cloudflared service install "$CF_TUNNEL_TOKEN"
     systemctl enable cloudflared --now 2>/dev/null || true

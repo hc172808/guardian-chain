@@ -15,6 +15,13 @@
 #   Symbol       : GYDS
 set -euo pipefail
 
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+if [[ -r "${SCRIPT_DIR}/apt-helpers.sh" ]]; then
+  # shellcheck source=/dev/null
+  source "${SCRIPT_DIR}/apt-helpers.sh"
+fi
+declare -F apt_update_safe >/dev/null 2>&1 || apt_update_safe() { DEBIAN_FRONTEND=noninteractive apt-get update -qq; }
+
 # ── Config ────────────────────────────────────────────────────────────────────
 DASHBOARD_URL="${DASHBOARD_URL:-https://app.netlifegy.com}"
 NODE_TYPE="${NODE_TYPE:-fullnode}"          # fullnode | rpcnode | validator
@@ -48,7 +55,7 @@ banner "
 [[ $EUID -eq 0 ]] || die "Run as root: sudo bash $0"
 
 banner "Step 1/6 — Updating packages & installing dependencies"
-apt-get update -qq
+apt_update_safe
 apt-get install -y -qq curl wget jq tar gnupg lsb-release ca-certificates systemd
 ok "Dependencies installed"
 
@@ -69,9 +76,10 @@ else
   # Fallback: install from add-apt-repository
   if ! wget -q "https://gethstore.blob.core.windows.net/builds/geth-linux-${GETH_ARCH}-${GETH_VERSION}-stable.tar.gz" -O "$TMP/geth.tar.gz" 2>/dev/null; then
     warn "Direct download failed — trying apt …"
+    apt_update_safe
     apt-get install -y -qq software-properties-common
     add-apt-repository -y ppa:ethereum/ethereum 2>/dev/null || true
-    apt-get update -qq
+    apt_update_safe
     apt-get install -y -qq ethereum
   else
     tar xzf "$TMP/geth.tar.gz" -C "$TMP" --strip-components=1

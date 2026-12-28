@@ -49,6 +49,13 @@
 # ═══════════════════════════════════════════════════════════════════════════
 
 set -Eeuo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+if [[ -r "${SCRIPT_DIR}/apt-helpers.sh" ]]; then
+  # shellcheck source=/dev/null
+  source "${SCRIPT_DIR}/apt-helpers.sh"
+fi
+declare -F apt_update_safe >/dev/null 2>&1 || apt_update_safe() { DEBIAN_FRONTEND=noninteractive apt-get update -qq; }
 IFS=$'\n\t'
 
 # ── Colour helpers ────────────────────────────────────────────────────────
@@ -93,7 +100,7 @@ ${BOLD}╔═══════════════════════�
 
 # ── Step 1: System packages ───────────────────────────────────────────────
 step "Installing dependencies"
-apt-get update -qq
+apt_update_safe || { err "apt-get update failed. Fix or remove the failing apt source above and rerun."; exit 1; }
 apt-get install -y -qq curl wget nginx openssl jq software-properties-common
 success "Base packages ready"
 

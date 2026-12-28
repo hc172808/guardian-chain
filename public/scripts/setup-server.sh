@@ -79,6 +79,17 @@ banner "
 ║   Dir:    ${APP_DIR}                              
 ╚══════════════════════════════════════════════════════════════════╝"
 
+# ─── Shared apt repository helpers ────────────────────────────────────────────
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+if [[ -r "${SCRIPT_DIR}/apt-helpers.sh" ]]; then
+  # shellcheck source=/dev/null
+  source "${SCRIPT_DIR}/apt-helpers.sh"
+fi
+if ! declare -F apt_update_safe >/dev/null 2>&1; then
+  apt_update_safe() { DEBIAN_FRONTEND=noninteractive apt-get update -qq; }
+  apt_key_install() { return 1; }
+fi
+
 # ─── Pre-flight ───────────────────────────────────────────────────────────────
 [[ $EUID -eq 0 ]] || { err "Run as root: sudo bash setup-server.sh"; exit 1; }
 command -v lsb_release &>/dev/null || apt-get install -y -qq lsb-release
@@ -100,20 +111,30 @@ read -rp "Continue? (y/N) " -n 1 reply; echo
 # ─── Step 1: System packages ──────────────────────────────────────────────────
 step "1/9 — System packages"
 export DEBIAN_FRONTEND=noninteractive
-apt-get update -qq
+if ! apt_update_safe; then
+    err "apt-get update failed. Review the repository errors above, fix or remove the failing source, then rerun."
+    exit 1
+fi
 apt-get install -y -qq \
     git curl wget build-essential \
     nginx \
     postgresql postgresql-contrib \
     ufw fail2ban cron \
     jq unzip logrotate
-systemctl enable --now cron
+systemctl enable --now cron 2>/dev/null || systemctl enable cron 2>/dev/null || true
 
 # Node.js LTS (via NodeSource)
 if ! command -v node &>/dev/null || [[ "$(node --version | cut -d. -f1 | tr -d v)" -lt 20 ]]; then
     info "Installing Node.js 22 LTS..."
-    curl -fsSL https://deb.nodesource.com/setup_22.x | bash - 2>/dev/null
-    apt-get install -y -qq nodejs
+    if curl -fsSL --retry 2 --connect-timeout 15 --max-time 60 https://deb.nodesource.com/setup_22.x -o /tmp/gyds-nodesource-setup.sh; then
+        bash /tmp/gyds-nodesource-setup.sh >/dev/null 2>&1 || warn "NodeSource setup reported issues; continuing with the current apt sources."
+        rm -f /tmp/gyds-nodesource-setup.sh
+        apt_update_safe || true
+        apt-get install -y -qq nodejs
+    else
+        err "Could not download the Node.js setup script. Check internet connectivity and rerun."
+        exit 1
+    fi
 fi
 log "Node $(node --version) | npm $(npm --version)"
 
@@ -543,9 +564,14 @@ step "9/9 — Cloudflare Tunnel"
 if [[ -n "$CF_TUNNEL_TOKEN" ]]; then
     if ! command -v cloudflared &>/dev/null; then
         info "Installing cloudflared..."
-        curl -fsSL https://pkg.cloudflare.com/cloudflare-main.gpg | tee /usr/share/keyrings/cloudflare-main.gpg > /dev/null
-        echo 'deb [signed-by=/usr/share/keyrings/cloudflare-main.gpg] https://pkg.cloudflare.com/cloudflared any main' > /etc/apt/sources.list.d/cloudflared.list
-        apt-get update -qq && apt-get install -y -qq cloudflared
+        if apt_key_install https://pkg.cloudflare.com/cloudflare-main.gpg /usr/share/keyrings/cloudflare-main.gpg && \
+            echo 'deb [signed-by=/usr/share/keyrings/cloudflare-main.gpg] https://pkg.cloudflare.com/cloudflared any main' > /etc/apt/sources.list.d/cloudflared.list && \
+            apt_update_safe && apt-get install -y -qq cloudflared; then
+            :
+        else
+            rm -f /etc/apt/sources.list.d/cloudflared.list
+            warn "Cloudflare Tunnel package install failed; install cloudflared manually if a tunnel is needed."
+        fi
     fi
     cloudflared service install "$CF_TUNNEL_TOKEN"
     systemctl enable cloudflared --now 2>/dev/null || true
