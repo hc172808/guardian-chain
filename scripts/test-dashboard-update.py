@@ -33,7 +33,7 @@ class UpdateTests(unittest.TestCase):
             *pull*) echo new > "$APP_DIR/server/version";;
             *reset*) echo old > "$APP_DIR/server/version";;
             esac''',
-            'npm': '''if [[ "$*" == *ci* ]]; then echo new-deps > "$APP_DIR/node_modules/version"; fi
+            'npm': '''if [[ "$*" == *ci* ]]; then echo new-deps > "$APP_DIR/node_modules/version"; echo built > "$APP_DIR/dist-file"; fi
             if [[ "$*" == *build* && "$FAILURE" == build ]]; then exit 1; fi''',
             'pm2': '''if [[ "$*" == *restart* && "$FAILURE" == restart && ! -f "$UPDATE_STATE_DIR/retried" ]]; then touch "$UPDATE_STATE_DIR/retried"; exit 1; fi''',
             'curl': '''if [[ "$FAILURE" == health && ! -f "$UPDATE_STATE_DIR/retried" ]]; then
@@ -63,6 +63,11 @@ class UpdateTests(unittest.TestCase):
         self.assertLess(events.index('npm:run build'), events.index('pm2:restart'))
         self.assertLess(events.index('pm2:restart'), events.index('curl:'))
         self.assertEqual((app / 'server/version').read_text().strip(), 'new')
+        # Build output must stay readable by nginx, while state files stay private.
+        import stat
+        self.assertEqual(stat.S_IMODE((app / 'dist-file').stat().st_mode), 0o644)
+        self.assertEqual(stat.S_IMODE((app.parent / 'state/status.json').stat().st_mode), 0o600)
+        self.assertEqual(stat.S_IMODE((app.parent / 'state/private.log').stat().st_mode), 0o600)
 
     def test_build_failure_restores_source_and_dependencies(self):
         result, app, phase, events = self.run_update('build')
