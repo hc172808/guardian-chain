@@ -251,6 +251,10 @@ export function NodeInstaller() {
   const [nodeHostname, setNodeHostname]   = useState('');
   const [nodeRpcPort, setNodeRpcPort]     = useState('');
   const [nodeWgKey, setNodeWgKey]         = useState('');
+  const [installTarget, setInstallTarget] = useState<'remote' | 'localhost'>('remote');
+  const [useNodeSetupRemote, setUseNodeSetupRemote] = useState(true);
+  const [useNodeSetupLocal, setUseNodeSetupLocal]   = useState(false);
+  const [exposeRemoteRpc, setExposeRemoteRpc]       = useState(true);
   const [registering, setRegistering]     = useState(false);
   const [registered, setRegistered]       = useState<string[]>([]);
   const [nodeScriptsSource, setNodeScriptsSource] = useState('');
@@ -282,6 +286,12 @@ export function NodeInstaller() {
     );
   };
   const customNodeScriptsSource = nodeScriptsSourceError ? '' : nodeScriptsSource.trim();
+  const preferExternalNodeSetup = Boolean(customNodeScriptsSource) &&
+    (installTarget === 'remote' ? useNodeSetupRemote : useNodeSetupLocal);
+  const defaultRpcPortFor = (id: NodeType): number => {
+    if (preferExternalNodeSetup && EXTERNAL_NODE_TYPES[id]) return 8545;
+    return NODE_RPC_PORTS[id] ?? 8545;
+  };
 
   const anySelected = Object.values(selected).some(Boolean);
   const selectedNodes = NODE_OPTIONS.filter(n => selected[n.id]);
@@ -316,16 +326,22 @@ export function NodeInstaller() {
         }
       };
       const externalType = EXTERNAL_NODE_TYPES[n.id];
-      if (externalType) {
+      if (externalType && preferExternalNodeSetup) {
+        const exposeForRemote = installTarget === 'remote' && exposeRemoteRpc;
+        const publicRpcEnv = exposeForRemote ? ' PUBLIC_RPC=yes' : '';
         lines.push('if [[ -n "$EXTERNAL_NODE_SETUP" ]]; then');
-        lines.push(`  # ${n.label}: use node-setup.sh from the configured node scripts repository when it provides one.`);
-        lines.push(`  sudo env NODE_TYPE=${externalType} bash "$EXTERNAL_NODE_SETUP"`);
+        lines.push(`  # ${n.label}: run node-setup.sh from ${customNodeScriptsSource}${exposeForRemote ? ' with PUBLIC_RPC=yes for remote dashboard monitoring' : ''}.`);
+        lines.push(`  sudo env NODE_TYPE=${externalType}${publicRpcEnv} bash "$EXTERNAL_NODE_SETUP"`);
         lines.push('else');
         emitBundledInstall();
         lines.push('fi');
       } else {
-        if (n.id === 'bootnode' && customNodeScriptsSource) {
+        if (customNodeScriptsSource && installTarget === 'localhost' && EXTERNAL_NODE_TYPES[n.id]) {
+          lines.push('# Localhost node: using the bundled guardian-chain installer (node-setup.sh is optional and not selected).');
+        } else if (n.id === 'bootnode' && customNodeScriptsSource) {
           lines.push('# Bootnode uses the bundled guardian-chain script; node-setup.sh has no bootnode role.');
+        } else if (installTarget === 'remote' && !customNodeScriptsSource) {
+          lines.push('# Remote install: set the node scripts source (for example hc172808/gyds-explorer) to use its node-setup.sh.');
         }
         emitBundledInstall();
       }
@@ -366,7 +382,7 @@ export function NodeInstaller() {
         const explicitPort = Number(nodeRpcPort.trim());
         const rpcPort = Number.isInteger(explicitPort) && explicitPort > 0 && explicitPort <= 65535
           ? explicitPort
-          : (NODE_RPC_PORTS[n.id] ?? 8545);
+          : defaultRpcPortFor(n.id);
         const res = await fetch('/api/nodes', {
           method: 'POST',
           credentials: 'include',
@@ -488,8 +504,76 @@ export function NodeInstaller() {
             <p className="text-xs text-destructive" data-testid="error-node-scripts-source">{nodeScriptsSourceError}</p>
           )}
         </div>
+        <div className="grid gap-4 md:grid-cols-2">
+          <div className="space-y-2">
+            <Label>Where will you run the node command?</Label>
+            <div className="flex gap-2">
+              <Button
+                type="button"
+                size="sm"
+                variant={installTarget === 'remote' ? 'default' : 'outline'}
+                onClick={() => setInstallTarget('remote')}
+                data-testid="button-target-remote"
+              >
+                Remote server
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                variant={installTarget === 'localhost' ? 'default' : 'outline'}
+                onClick={() => setInstallTarget('localhost')}
+                data-testid="button-target-localhost"
+              >
+                This server (localhost)
+              </Button>
+            </div>
+            <p className="text-xs text-muted-foreground">
+              Remote nodes use <code>node-setup.sh</code> from the node scripts source when it provides one. Localhost nodes use the bundled guardian-chain installers by default, with <code>node-setup.sh</code> as an option below. Run localhost commands from the project checkout (for example <code>/var/www/gydschain</code>).
+            </p>
+          </div>
+          <div className="space-y-3">
+            {customNodeScriptsSource ? (
+              installTarget === 'remote' ? (
+                <>
+                  <div className="flex items-center justify-between gap-3">
+                    <div>
+                      <Label className="text-xs">Use node-setup.sh for remote nodes</Label>
+                      <p className="text-[11px] text-muted-foreground mt-0.5">
+                        Runs <code>NODE_TYPE=main|full|lite|rpc|boost|validator</code> from <code>{customNodeScriptsSource}</code>.
+                      </p>
+                    </div>
+                    <Switch checked={useNodeSetupRemote} onCheckedChange={setUseNodeSetupRemote} data-testid="switch-use-node-setup-remote" />
+                  </div>
+                  <div className="flex items-center justify-between gap-3">
+                    <div>
+                      <Label className="text-xs">Expose RPC publicly for dashboard monitoring</Label>
+                      <p className="text-[11px] text-muted-foreground mt-0.5">
+                        Passes <code>PUBLIC_RPC=yes</code> (opens RPC 8545 / WS 8546) so this dashboard can add the remote node by URL such as <code>http://SERVER_IP:8545</code>. Allow those ports in the cloud firewall too. <code>node-setup.sh</code> keeps main/genesis and validator RPC on 127.0.0.1 only.
+                      </p>
+                    </div>
+                    <Switch checked={exposeRemoteRpc} onCheckedChange={setExposeRemoteRpc} data-testid="switch-expose-remote-rpc" />
+                  </div>
+                </>
+              ) : (
+                <div className="flex items-center justify-between gap-3">
+                  <div>
+                    <Label className="text-xs">Use node-setup.sh for this localhost node (optional)</Label>
+                    <p className="text-[11px] text-muted-foreground mt-0.5">
+                      Off: bundled guardian-chain installers (genesis 8544, fullnode 8545, rpc/validator/boost 8547, lite 8549, RPC on 127.0.0.1). On: gyds-explorer <code>node-setup.sh</code> (RPC 8545, local 127.0.0.1 probing works from this dashboard).
+                    </p>
+                  </div>
+                  <Switch checked={useNodeSetupLocal} onCheckedChange={setUseNodeSetupLocal} data-testid="switch-use-node-setup-local" />
+                </div>
+              )
+            ) : (
+              <p className="text-xs text-muted-foreground rounded-lg border border-border/40 p-3">
+                Set the Node scripts source above (for example <code>hc172808/gyds-explorer</code>) to use its <code>node-setup.sh</code> for remote nodes. Without it, remote installs use the bundled guardian-chain scripts and need a local project checkout on the node server.
+              </p>
+            )}
+          </div>
+        </div>
         <div className="rounded-lg border border-primary/20 bg-primary/5 p-3 text-sm text-muted-foreground" data-testid="notice-local-node-source">
-          Installer scripts are fetched from <code>hc172808/guardian-chain/public/scripts</code> (or the optional source above, such as <code>hc172808/gyds-explorer</code>) first, then use the local script if GitHub is unavailable. Node code is still built from the source bundled in this project; separate node repositories are not fetched. Review <code>nodes-requirements.md</code> before using these sources on a public network.
+          Installer scripts are fetched from <code>hc172808/guardian-chain/public/scripts</code> (or the optional source above, such as <code>hc172808/gyds-explorer</code>) first, then use the local script if GitHub is unavailable. Repositories containing <code>node-setup.sh</code> are used as the optional external installer described above; otherwise guardian-chain <code>install-*.sh</code> scripts build from the source bundled in this project. Review <code>nodes-requirements.md</code> before using these sources on a public network.
         </div>
 
         {/* Genesis warning */}
@@ -647,7 +731,7 @@ export function NodeInstaller() {
                   <Input
                     value={nodeRpcPort}
                     onChange={e => setNodeRpcPort(e.target.value)}
-                    placeholder={`Auto (${NODE_RPC_PORTS[selectedNodes[0]?.id ?? 'fullnode'] ?? 8545})`}
+                    placeholder={`Auto (${defaultRpcPortFor(selectedNodes[0]?.id ?? 'fullnode')})`}
                     inputMode="numeric"
                     className="h-9 text-sm font-mono"
                   />
@@ -655,8 +739,9 @@ export function NodeInstaller() {
               </div>
               <p className="text-[11px] text-muted-foreground">
                 Use the server&apos;s own IP or <code className="bg-background/50 px-1 rounded">127.0.0.1</code> when the node runs on this host.
-                For HTTPS reverse proxies enter the full URL (for example <code className="bg-background/50 px-1 rounded">https://rpc.yourdomain.com</code>).
-                Default RPC ports: fullnode 8545, rpc/validator/boost 8547, genesis 8544, lite 8549.
+                For a remote node enter its public IP (or its full HTTPS RPC URL). <code>node-setup.sh</code> nodes use RPC port <code>8545</code>;
+                bundled guardian-chain nodes use fullnode 8545, rpc/validator/boost 8547, genesis 8544, lite 8549.
+                The dashboard probes the URL immediately; if unavailable, check <code>PUBLIC_RPC=yes</code> and the cloud firewall (8545/8546).
               </p>
               <div className="space-y-1.5">
                 <Label className="text-xs">WireGuard Public Key (optional — fill in after key generation)</Label>

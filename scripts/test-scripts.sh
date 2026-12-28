@@ -259,6 +259,8 @@ check_contains "$REPO_ROOT/server/routes.ts" "parseNodeRpcTarget" "Add Node by U
 check_contains "$REPO_ROOT/server/routes.ts" "rpc_url" "node endpoints store and use full RPC URLs"
 check_contains "$REPO_ROOT/server/startup-migrate.ts" "node_installations ADD COLUMN IF NOT EXISTS rpc_url" "node rpc_url migration"
 check_contains "$REPO_ROOT/src/components/admin/NodeInstaller.tsx" "NODE_RPC_PORTS" "node registration uses role-specific RPC ports"
+check_contains "$REPO_ROOT/src/components/admin/NodeInstaller.tsx" "PUBLIC_RPC=yes" "remote node-setup commands can expose RPC for monitoring"
+check_contains "$REPO_ROOT/src/components/admin/NodeInstaller.tsx" "switch-use-node-setup-local" "node-setup.sh is optional for localhost nodes"
 check_contains "$REPO_ROOT/public/scripts/register-local-nodes.sh" "GYDS_RPC_PORT" "local node registration reads configured RPC ports"
 check_contains "$REPO_ROOT/public/scripts/install-all-nodes.sh" "Skipping bootnode" "unsupported bootnode skipped during all-nodes install"
 check_contains "$REPO_ROOT/public/scripts/install-all-nodes.sh" "BOOTNODE_INSTALLED" "only report bootnode service when installed"
