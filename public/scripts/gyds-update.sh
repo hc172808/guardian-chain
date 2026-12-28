@@ -173,7 +173,7 @@ if [[ "$STATUS_ONLY" -eq 1 ]]; then
     echo -e "  Commit:    $(git -C "$APP_DIR" log -1 --format='%h  %s  (%cr)' 2>/dev/null || echo 'unknown')"
     echo -e "  Remote:    $(git -C "$APP_DIR" log -1 --format='%h  %s' origin/"$BRANCH" 2>/dev/null || echo 'unknown')"
     echo ""
-    if pm2_as_app_user list 2>/dev/null | grep -q "$PM2_APP"; then
+    if grep -q "$PM2_APP" <<< "$(pm2_as_app_user list 2>/dev/null)"; then
         pm2_as_app_user show "$PM2_APP" 2>/dev/null | grep -E "status|uptime|memory|restarts" | head -6 || true
     else
         warn "PM2 process '$PM2_APP' not found"
@@ -392,7 +392,7 @@ fi
 # ── Step 5: PM2 reload (zero-downtime) ───────────────────────────────────────
 step "5/5  Restart server (zero-downtime)"
 
-if pm2_as_app_user list 2>/dev/null | grep -q "$PM2_APP"; then
+if grep -q "$PM2_APP" <<< "$(pm2_as_app_user list 2>/dev/null)"; then
     info "Reloading $PM2_APP with updated env..."
     pm2_as_app_user reload "$PM2_APP" --update-env 2>&1 | tee_log
     ok "PM2 reload complete — server is live"

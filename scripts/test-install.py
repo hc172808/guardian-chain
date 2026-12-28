@@ -47,7 +47,8 @@ class InstallerTests(unittest.TestCase):
         # Prevent an installed command from bypassing our redeploy fixture.
         self.bin = self.root / "bin"
         self.bin.mkdir()
-        for name in ("bash", "cat", "dirname", "date", "grep", "sed", "uname"):
+        for name in ("bash", "cat", "dirname", "date", "grep", "sed", "uname",
+                     "mkdir", "chmod", "mv", "tr", "od"):
             source = shutil.which(name)
             if source:
                 (self.bin / name).symlink_to(source)
@@ -69,6 +70,28 @@ class InstallerTests(unittest.TestCase):
             '  printf "fixture-only\\n" > "$GYDS_CREDENTIALS_FILE"\n'
             '}\n'
             'gyds_record_node_keys() { :; }\n'
+        )
+
+    def use_real_credentials(self):
+        (self.root / "public/scripts/install-credentials.sh").write_text(
+            (ROOT / "public/scripts/install-credentials.sh").read_text()
+        )
+
+    def credential_values(self, path):
+        values = {}
+        for line in path.read_text().splitlines():
+            if "=" in line and not line.startswith("#"):
+                key, value = line.split("=", 1)
+                values[key] = value
+        return values
+
+    def stub_dashboard_credential_receiver(self):
+        # deploy-dashboard.sh stub that records what install.sh exported.
+        (self.root / "public/scripts/deploy-dashboard.sh").write_text(
+            '#!/usr/bin/env bash\n'
+            'printf "deploy-dashboard.sh|%s|%s|%s|%s|%s\\n" '
+            '"${#FOUNDER_PASSWORD}" "${#ADMIN_PASSWORD}" "${#SESSION_SECRET}" '
+            '"${#PG_PASS}" "${NONINTERACTIVE:-unset}" >> "$EVENTS"\n'
         )
 
     def run_install(self, *args, env=None):
@@ -138,11 +161,86 @@ class InstallerTests(unittest.TestCase):
         self.stub("requirements.sh")
         self.stub("deploy-dashboard.sh")
         self.stub("env-file.sh")
+        self.stub_credentials()
         result = self.run_install("--dashboard")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.events.read_text().splitlines(), [
+            "install-credentials.sh|1|dashboard",
             "requirements.sh|1|--minimal", "deploy-dashboard.sh|1|"
         ])
+
+    def test_dashboard_generates_credentials_and_exports_them(self):
+        self.stub("requirements.sh")
+        self.stub("env-file.sh")
+        self.stub_dashboard_credential_receiver()
+        self.use_real_credentials()
+        creds = self.root / "generated-creds.env"
+        app_dir = self.root / "app"
+        app_dir.mkdir()
+        result = self.run_install("--dashboard", "--noninteractive", env={
+            "GYDS_CREDENTIALS_FILE": str(creds),
+            "APP_DIR": str(app_dir),
+        })
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(creds.stat().st_mode & 0o777, 0o600)
+        values = self.credential_values(creds)
+        self.assertEqual(values["FOUNDER_USERNAME"], "founder")
+        self.assertEqual(values["ADMIN_USERNAME"], "admin")
+        self.assertEqual(len(values["FOUNDER_PASSWORD"]), 24)
+        self.assertEqual(len(values["ADMIN_PASSWORD"]), 24)
+        self.assertNotEqual(values["FOUNDER_PASSWORD"], values["ADMIN_PASSWORD"])
+        self.assertEqual(len(values["SESSION_SECRET"]), 64)
+        self.assertEqual(values["PG_USER"], "gydschain")
+        self.assertEqual(values["PG_DBNAME"], "gydschain")
+        self.assertEqual(len(values["PG_PASS"]), 32)
+        self.assertEqual(len(values["PGADMIN_PASSWORD"]), 20)
+        self.assertEqual(len(values["WALLET_ENCRYPTION_KEY"]), 64)
+        self.assertEqual(self.events.read_text().splitlines(), [
+            "requirements.sh|1|--minimal",
+            "deploy-dashboard.sh|24|24|64|32|1",
+        ])
+
+    def test_dashboard_reuses_generated_credentials_on_rerun(self):
+        self.stub("requirements.sh")
+        self.stub("deploy-dashboard.sh")
+        self.stub("env-file.sh")
+        self.use_real_credentials()
+        creds = self.root / "reused-creds.env"
+        app_dir = self.root / "app"
+        app_dir.mkdir()
+        env = {"GYDS_CREDENTIALS_FILE": str(creds), "APP_DIR": str(app_dir)}
+        first = self.run_install("--dashboard", "--noninteractive", env=env)
+        self.assertEqual(first.returncode, 0, first.stderr)
+        first_values = self.credential_values(creds)
+        second = self.run_install("--dashboard", "--noninteractive", env=env)
+        self.assertEqual(second.returncode, 0, second.stderr)
+        self.assertEqual(self.credential_values(creds), first_values)
+
+    def test_credentials_reuse_deployed_dashboard_env(self):
+        self.stub("requirements.sh")
+        self.stub("deploy-dashboard.sh")
+        self.stub("env-file.sh")
+        self.use_real_credentials()
+        app_dir = self.root / "app"
+        app_dir.mkdir()
+        (app_dir / ".env").write_text(
+            "FOUNDER_PASSWORD=ExistingFounderPass123\n"
+            "ADMIN_PASSWORD=ExistingAdminPass4567\n"
+            "SESSION_SECRET=" + "a" * 64 + "\n"
+            "DATABASE_URL=postgresql://gydschain:ExistingDbPass789@localhost/gydschain\n"
+        )
+        creds = self.root / "deployed-creds.env"
+        result = self.run_install("--dashboard", "--noninteractive", env={
+            "GYDS_CREDENTIALS_FILE": str(creds),
+            "APP_DIR": str(app_dir),
+        })
+        self.assertEqual(result.returncode, 0, result.stderr)
+        values = self.credential_values(creds)
+        self.assertEqual(values["FOUNDER_PASSWORD"], "ExistingFounderPass123")
+        self.assertEqual(values["ADMIN_PASSWORD"], "ExistingAdminPass4567")
+        self.assertEqual(values["SESSION_SECRET"], "a" * 64)
+        self.assertEqual(values["PG_PASS"], "ExistingDbPass789")
+        self.assertEqual(len(values["WALLET_ENCRYPTION_KEY"]), 64)
 
     def test_node_receives_unattended_setting(self):
         self.stub("requirements.sh")
@@ -225,7 +323,7 @@ class InstallerTests(unittest.TestCase):
             "install-all-nodes.sh|1|--all",
         ])
 
-    def test_all_missing_network_settings_fail_before_any_changes(self):
+    def test_all_missing_network_settings_warn_and_install_ready_roles(self):
         for script in ("requirements.sh", "deploy-dashboard.sh", "env-file.sh", "install-all-nodes.sh", "install-bootnode.sh", "install-fullnode.sh", "install-litenode.sh", "node-network.sh", "node-profile.sh"):
             self.stub(script)
         self.stub_credentials()
@@ -234,23 +332,32 @@ class InstallerTests(unittest.TestCase):
             "GYDS_BOOTSTRAP_NODES": "",
             "GYDS_ALLOWED_NODES": "",
         })
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn("Option 4 requires", result.stderr)
-        self.assertIn("GYDS_GENESIS_HASH", result.stderr)
-        self.assertIn("GYDS_BOOTSTRAP_NODES", result.stderr)
-        self.assertIn("GYDS_ALLOWED_NODES", result.stderr)
-        self.assertIn("No packages or services were changed", result.stderr)
-        self.assert_no_children()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        output = result.stdout + result.stderr
+        self.assertIn("are not set yet, so the nodes that need them will wait", output)
+        self.assertIn("GYDS_GENESIS_HASH", output)
+        self.assertIn("GYDS_BOOTSTRAP_NODES", output)
+        self.assertIn("GYDS_ALLOWED_NODES", output)
+        self.assertEqual(self.events.read_text().splitlines(), [
+            "install-credentials.sh|1|all",
+            "requirements.sh|1|",
+            "deploy-dashboard.sh|1|",
+            "install-all-nodes.sh|1|--all",
+        ])
 
     def test_child_failure_stops_success_notice(self):
         self.stub("requirements.sh", status=17)
         self.stub("deploy-dashboard.sh")
         self.stub("env-file.sh")
+        self.stub_credentials()
         result = self.run_install("--dashboard")
         self.assertEqual(result.returncode, 17)
         self.assertIn("Installation failed during dashboard", result.stderr)
         self.assertNotIn("Installation complete", result.stdout)
-        self.assertEqual(self.events.read_text(), "requirements.sh|1|--minimal\n")
+        self.assertEqual(
+            self.events.read_text(),
+            "install-credentials.sh|1|dashboard\nrequirements.sh|1|--minimal\n",
+        )
 
     def test_redeploy_flag_is_supported(self):
         self.stub("gyds-update.sh")
@@ -267,11 +374,13 @@ class InstallerTests(unittest.TestCase):
     def test_leftover_credentials_file_does_not_crash_dashboard(self):
         for script in ("requirements.sh", "deploy-dashboard.sh", "env-file.sh"):
             self.stub(script)
+        self.use_real_credentials()
         creds = self.root / "creds.env"
         creds.write_text("X=1\n")
         result = self.run_install("--dashboard", env={"GYDS_CREDENTIALS_FILE": str(creds)})
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertNotIn("command not found", result.stderr)
+        self.assertEqual(len(self.credential_values(creds)["FOUNDER_PASSWORD"]), 24)
 
     def test_node_installer_failure_prints_failure_notice(self):
         for script in ("requirements.sh", "node-network.sh", "node-profile.sh"):
@@ -282,14 +391,20 @@ class InstallerTests(unittest.TestCase):
         self.assertEqual(result.returncode, 9)
         self.assertIn("Installation failed during fullnode", result.stderr)
 
-    def test_litenode_without_peer_settings_fails_before_changes(self):
+    def test_litenode_without_peer_settings_waits_and_continues(self):
         for script in ("requirements.sh", "node-network.sh", "node-profile.sh", "install-litenode.sh", "install-all-nodes.sh"):
             self.stub(script)
         self.stub_credentials()
         result = self.run_install("--litenode")
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn("GYDS_BOOTSTRAP_NODES", result.stderr)
-        self.assert_no_children()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        output = result.stdout + result.stderr
+        self.assertIn("GYDS_BOOTSTRAP_NODES", output)
+        self.assertIn("GYDS_ALLOWED_NODES", output)
+        self.assertEqual(self.events.read_text().splitlines(), [
+            "install-credentials.sh|1|litenode",
+            "requirements.sh|1|--no-docker --no-wireguard",
+            "install-all-nodes.sh|1|--litenode",
+        ])
 
     def test_litenode_with_peer_settings_runs(self):
         for script in ("requirements.sh", "node-network.sh", "node-profile.sh", "install-litenode.sh", "install-all-nodes.sh"):
@@ -327,6 +442,29 @@ class InstallerTests(unittest.TestCase):
             )
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(result.stdout.split(), ["24", "24", "64", "32", "20"])
+        self.assertEqual(creds.stat().st_mode & 0o777, 0o600)
+
+    def test_credentials_generate_without_openssl(self):
+        helper = ROOT / "public/scripts/install-credentials.sh"
+        creds = self.root / "no-openssl-creds.env"
+        tools = self.root / "tools-without-openssl"
+        tools.mkdir()
+        for name in ("dirname", "date", "mkdir", "chmod", "mv", "tr", "od", "grep"):
+            path = shutil.which(name)
+            if path:
+                (tools / name).symlink_to(path)
+        command = (
+            'set -euo pipefail; source "$1"; GYDS_CREDENTIALS_FILE="$2"; '
+            'gyds_load_or_create_credentials test; '
+            'echo "${#FOUNDER_PASSWORD} ${#ADMIN_PASSWORD} ${#SESSION_SECRET} ${#PG_PASS} ${#PGADMIN_PASSWORD}"'
+        )
+        result = subprocess.run(
+            [shutil.which("bash"), "-c", command, "creds-test", str(helper), str(creds)],
+            env={"PATH": str(tools), "HOME": str(self.root), "APP_DIR": str(self.root / "no-app")},
+            capture_output=True, text=True, timeout=10,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.split(), ["24", "24", "64", "32", "20"])
         self.assertEqual(creds.stat().st_mode & 0o777, 0o600)
 
     def test_env_helpers_copy_and_merge_without_overwriting_existing_values(self):

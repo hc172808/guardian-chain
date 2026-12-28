@@ -26,6 +26,14 @@ err()    { echo -e "${RED}[✗]${NC} $*" >&2; }
 info()   { echo -e "${CYAN}[→]${NC} $*"; }
 step()   { echo ""; echo -e "${BOLD}${GREEN}━━━ $* ━━━${NC}"; }
 
+gen_hex_secret() {
+  local bytes="$1"
+  if command -v openssl >/dev/null 2>&1; then
+    openssl rand -hex "$bytes" 2>/dev/null && return 0
+  fi
+  od -An -N "$bytes" -tx1 /dev/urandom | LC_ALL=C tr -d ' \n'
+}
+
 # ─── Configuration ────────────────────────────────────────────────────────────
 APP_DIR="${APP_DIR:-/var/www/gydschain}"
 env_file_load_unset "${APP_DIR}/.env"
@@ -43,7 +51,7 @@ REPLACE_APP_CHECKOUT="${REPLACE_APP_CHECKOUT:-0}"
 NODE_USER="${SUDO_USER:-ubuntu}"
 [[ "$NODE_USER" == "root" ]] && NODE_USER="ubuntu"
 PORT_API="${PORT_API:-${PORT:-5001}}"
-SESSION_SECRET="${SESSION_SECRET:-$(openssl rand -hex 32)}"
+SESSION_SECRET="${SESSION_SECRET:-$(gen_hex_secret 32)}"
 NODE_ENV="${NODE_ENV:-production}"
 
 # ── Optional extras (skippable) ───────────────────────────────────────────────
@@ -162,22 +170,29 @@ if [[ "${NONINTERACTIVE:-0}" != "1" ]] && [[ -t 0 ]]; then
   echo -e "${BOLD}${CYAN}━━━ Optional Configuration ━━━${NC}"
 
   echo ""
-  echo -e "${YELLOW}  ▸ Bootstrap account protection (required)${NC}"
-  prompt_bootstrap_password FOUNDER_PASSWORD "Founder bootstrap password" || {
-    err "Could not read the founder bootstrap password."
-    exit 1
-  }
-  prompt_bootstrap_password ADMIN_PASSWORD "Admin bootstrap password" || {
-    err "Could not read the admin bootstrap password."
-    exit 1
-  }
-  if [[ "$FOUNDER_PASSWORD" == "$ADMIN_PASSWORD" ]]; then
-    err "Founder and admin bootstrap passwords must be different; enter a new admin password."
-    ADMIN_PASSWORD=""
-    prompt_bootstrap_password ADMIN_PASSWORD "Admin bootstrap password" || {
-      err "Could not read a distinct admin bootstrap password."
+  if bootstrap_password_is_valid "$FOUNDER_PASSWORD" &&
+     bootstrap_password_is_valid "$ADMIN_PASSWORD" &&
+     [[ "$FOUNDER_PASSWORD" != "$ADMIN_PASSWORD" ]]; then
+    info "Using the automatically generated founder/admin bootstrap passwords"
+    info "(saved in ${GYDS_CREDENTIALS_FILE:-the installer credentials file})."
+  else
+    echo -e "${YELLOW}  ▸ Bootstrap account protection (required)${NC}"
+    prompt_bootstrap_password FOUNDER_PASSWORD "Founder bootstrap password" || {
+      err "Could not read the founder bootstrap password."
       exit 1
     }
+    prompt_bootstrap_password ADMIN_PASSWORD "Admin bootstrap password" || {
+      err "Could not read the admin bootstrap password."
+      exit 1
+    }
+    if [[ "$FOUNDER_PASSWORD" == "$ADMIN_PASSWORD" ]]; then
+      err "Founder and admin bootstrap passwords must be different; enter a new admin password."
+      ADMIN_PASSWORD=""
+      prompt_bootstrap_password ADMIN_PASSWORD "Admin bootstrap password" || {
+        err "Could not read a distinct admin bootstrap password."
+        exit 1
+      }
+    fi
   fi
 
   echo ""
@@ -347,7 +362,7 @@ if [[ -z "${PG_MODE:-}" ]]; then
         sleep 2
         PG_DBNAME="${PG_DBNAME:-gydschain}"
         PG_USER="${PG_USER:-gydschain}"
-        PG_PASS="${PG_PASS:-$(openssl rand -hex 16)}"
+        PG_PASS="${PG_PASS:-$(gen_hex_secret 16)}"
         echo ""
         echo -e "${CYAN}New local database will be created with these settings:${NC}"
         echo "  Database: $PG_DBNAME"
@@ -522,6 +537,7 @@ env_file_set "$ENV_FILE" GYDS_TESTNET_LOCAL_RPC_URL "${GYDS_TESTNET_LOCAL_RPC_UR
 [[ -n "$ADMIN_WALLET" ]] && env_file_set "$ENV_FILE" ADMIN_WALLET "$ADMIN_WALLET"
 env_file_set "$ENV_FILE" FOUNDER_PASSWORD "$FOUNDER_PASSWORD"
 env_file_set "$ENV_FILE" ADMIN_PASSWORD "$ADMIN_PASSWORD"
+[[ -n "${WALLET_ENCRYPTION_KEY:-}" ]] && env_file_set "$ENV_FILE" WALLET_ENCRYPTION_KEY "$WALLET_ENCRYPTION_KEY"
 if [[ -n "$FOUNDER_WALLET" ]]; then
   FOUNDER_WALLET_ADDRESS="$FOUNDER_WALLET"
   env_file_set "$ENV_FILE" FOUNDER_WALLET "$FOUNDER_WALLET"
@@ -551,6 +567,9 @@ fi
 chmod 600 "$ENV_FILE"
 id -u "$NODE_USER" &>/dev/null && chown "$NODE_USER:$NODE_USER" "$ENV_FILE" || true
 unset FOUNDER_PASSWORD ADMIN_PASSWORD
+# Keep the remaining secrets out of npm/build/PM2 child environments; the app
+# reads them from the mode-600 .env file at startup.
+export -n SESSION_SECRET PG_PASS WALLET_ENCRYPTION_KEY PGADMIN_PASSWORD 2>/dev/null || true
 
 # ── Write shared gyds-config.env (sourced by node/install scripts) ────────────
 # This file is safe to source from any sibling deploy script.

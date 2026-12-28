@@ -19,7 +19,8 @@
 # ╚══════════════════════════════════════════════════════════════════════════════╝
 # -E: make the ERR trap fire inside functions too (e.g. run_script), so a
 # failing node installer always prints the "Installation failed" notice.
-set -Eeuo pipefail
+set -e
+set -Euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
@@ -297,7 +298,8 @@ case "$MODE" in
   dashboard)
     require_script "requirements.sh" >/dev/null
     require_script "deploy-dashboard.sh" >/dev/null
-    require_script "env-file.sh" >/dev/null ;;
+    require_script "env-file.sh" >/dev/null
+    require_script "install-credentials.sh" >/dev/null ;;
   all)
     require_script "requirements.sh" >/dev/null
     require_script "deploy-dashboard.sh" >/dev/null
@@ -356,15 +358,24 @@ REQ_SCRIPT=$(find_script "requirements.sh" || true)
 # Do not print the failing command: it could contain credentials.
 trap 'status=$?; err "Installation failed during $MODE (line $LINENO, exit $status). Review the preceding error; installation is incomplete."; exit "$status"' ERR
 
-# Options 3 (node types) and 4 (everything) generate credentials automatically.
+# Every installation mode that deploys the dashboard or a node generates all of
+# its credentials automatically and saves them to one private file. Re-runs
+# reuse the existing values instead of rotating them.
 case "$MODE" in
-  all|fullnode|litenode|validator|rpc|bootnode|genesis)
+  dashboard|all|fullnode|litenode|validator|rpc|bootnode|genesis)
     CRED_SCRIPT=$(require_script "install-credentials.sh")
     # shellcheck source=/dev/null
     source "$CRED_SCRIPT"
     gyds_load_or_create_credentials "$MODE"
     [[ "$MODE" == "all" ]] && NONINTERACTIVE=1
-    log "Credentials saved to $GYDS_CREDENTIALS_FILE (private, owner-only)"
+    log "Credentials generated and saved to $GYDS_CREDENTIALS_FILE (private, owner-only)"
+    if [[ "$MODE" != "dashboard" && "$MODE" != "all" ]]; then
+      # Node installers never consume the dashboard credentials, so keep them
+      # out of their child environments (they stay in the private file).
+      export -n FOUNDER_USERNAME FOUNDER_PASSWORD ADMIN_USERNAME ADMIN_PASSWORD \
+        SESSION_SECRET PG_USER PG_DBNAME PG_PASS PGADMIN_EMAIL PGADMIN_PASSWORD \
+        WALLET_ENCRYPTION_KEY 2>/dev/null || true
+    fi
     ;;
 esac
 
@@ -482,6 +493,10 @@ case "$MODE" in
     ;;
 esac
 
+# The credentials were saved to the mode-600 .env by the dashboard deploy;
+# stop exporting them to later helper processes.
+export -n FOUNDER_PASSWORD ADMIN_PASSWORD SESSION_SECRET PG_PASS WALLET_ENCRYPTION_KEY PGADMIN_PASSWORD 2>/dev/null || true
+
 # Register services installed on this host in the dashboard database.
 # The all/lite installers perform this after installing their user/system units.
 if [[ "$MODE" != "requirements" && "$MODE" != "all" && "$MODE" != "litenode" ]]; then
@@ -506,6 +521,7 @@ fi
 if [[ -n "${GYDS_CREDENTIALS_FILE:-}" && -f "$GYDS_CREDENTIALS_FILE" ]] &&
     declare -F gyds_record_node_keys >/dev/null; then
   gyds_record_node_keys
-  info "Your login details and passwords are in: $GYDS_CREDENTIALS_FILE"
+  info "Auto-generated credentials (founder/admin logins, database, pgAdmin, wallet key):"
+  info "  $GYDS_CREDENTIALS_FILE (owner-only, mode 600)"
   info "View them with: sudo cat $GYDS_CREDENTIALS_FILE"
 fi

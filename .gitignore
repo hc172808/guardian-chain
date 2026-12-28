@@ -6,6 +6,10 @@
 !.env.template
 !.env.*.template
 
+# Python bytecode caches from test runs
+__pycache__/
+*.pyc
+
 # Logs
 logs
 *.log
