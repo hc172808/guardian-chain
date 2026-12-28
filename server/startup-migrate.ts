@@ -420,6 +420,7 @@ export async function startupMigrate(pool: Pool): Promise<void> {
     `ALTER TABLE node_installations ADD COLUMN IF NOT EXISTS hostname TEXT`,
     `ALTER TABLE node_installations ADD COLUMN IF NOT EXISTS rpc_port INTEGER`,
     `ALTER TABLE node_installations ADD COLUMN IF NOT EXISTS rpc_url TEXT`,
+    `ALTER TABLE node_installations ADD COLUMN IF NOT EXISTS vpn_ip TEXT`,
     `ALTER TABLE node_installations ADD COLUMN IF NOT EXISTS network TEXT DEFAULT 'mainnet'`,
   ]) {
     await run("node_installations-cols", col);
