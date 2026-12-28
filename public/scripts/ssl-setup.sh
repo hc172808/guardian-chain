@@ -4,6 +4,13 @@
 # Includes: DNS validation, HSTS, OCSP stapling, auto-renewal
 set -e
 
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+if [[ -r "${SCRIPT_DIR}/apt-helpers.sh" ]]; then
+  # shellcheck source=/dev/null
+  source "${SCRIPT_DIR}/apt-helpers.sh"
+fi
+declare -F apt_update_safe >/dev/null 2>&1 || apt_update_safe() { DEBIAN_FRONTEND=noninteractive apt-get update -qq; }
+
 # Colors
 RED='\033[0;31m'
 GREEN='\033[0;32m'
@@ -37,7 +44,7 @@ fi
 # ─── Step 1: Install dependencies ────────────────────────────
 echo -e "${GREEN}[1/5]${NC} Installing dependencies..."
 if ! command -v certbot &> /dev/null; then
-    apt-get update -qq
+    apt_update_safe
     apt-get install -y -qq certbot python3-certbot-nginx
 fi
 if ! command -v dig &> /dev/null; then

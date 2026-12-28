@@ -8,6 +8,11 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+if [[ -r "${SCRIPT_DIR}/apt-helpers.sh" ]]; then
+  # shellcheck source=/dev/null
+  source "${SCRIPT_DIR}/apt-helpers.sh"
+fi
+declare -F apt_update_safe >/dev/null 2>&1 || apt_update_safe() { DEBIAN_FRONTEND=noninteractive apt-get update -qq; }
 PROJECT_ROOT="${PROJECT_ROOT:-}"
 if [[ -z "$PROJECT_ROOT" ]]; then
   if [[ -f "$SCRIPT_DIR/../../node-fixes/fullnode/go.mod" ]]; then
@@ -66,7 +71,7 @@ grep -Fqx "module github.com/gydschain/fullnode" "$NODE_SOURCE_DIR/go.mod" || {
 # ─── 1. Deps ──────────────────────────────────────────────────────
 log "[1/8] Installing apt packages..."
 export DEBIAN_FRONTEND=noninteractive
-apt-get update -qq
+apt_update_safe
 apt-get install -y -qq build-essential curl wget jq openssl ufw fail2ban iptables logrotate ca-certificates
 
 # ─── 2. Go ────────────────────────────────────────────────────────

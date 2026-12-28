@@ -160,7 +160,7 @@ if [[ "$PKG_CHANGED" -gt 0 ]]; then
     cd "$APP_DIR"
     npm config set registry https://registry.npmjs.org/
     rm -f package-lock.json
-    npm install --legacy-peer-deps 2>&1 | tail -5 | tee -a "$DEPLOY_LOG"
+    NODE_ENV=development npm install --include=dev --legacy-peer-deps 2>&1 | tail -5 | tee -a "$DEPLOY_LOG"
     log "Dependencies updated"
 else
     info "package.json unchanged — skipping npm install"

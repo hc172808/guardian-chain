@@ -144,7 +144,7 @@ install_system_packages() {
   case "${ID:-}" in
     ubuntu|debian)
       export DEBIAN_FRONTEND=noninteractive
-      apt-get update -qq
+      apt_update_safe
       apt-get install -y --no-install-recommends \
         build-essential ca-certificates curl python3 tar util-linux
       ;;

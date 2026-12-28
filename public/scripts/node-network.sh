@@ -2,6 +2,17 @@
 # Shared network setup for the bundled GYDS node installers.
 # Source this file from an installer; it does not run commands on its own.
 
+# Optional apt repository helpers live beside this file in normal installs.
+# Loading them here gives every node installer apt_update_safe automatically.
+_NODE_NETWORK_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+if [[ -r "${_NODE_NETWORK_DIR}/apt-helpers.sh" ]]; then
+  # shellcheck source=/dev/null
+  source "${_NODE_NETWORK_DIR}/apt-helpers.sh"
+fi
+if ! declare -F apt_update_safe >/dev/null 2>&1; then
+  apt_update_safe() { DEBIAN_FRONTEND=noninteractive apt-get update -qq; }
+fi
+
 node_network_resolve_p2p_host() {
   local host="${GYDS_P2P_ADVERTISE_HOST:-}"
 

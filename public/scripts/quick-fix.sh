@@ -72,7 +72,7 @@ if $UPDATE_ONLY; then
   info "Pulling latest code…"
   sudo -u "$APP_USER" git pull --ff-only
   info "Installing dependencies…"
-  sudo -u "$APP_USER" npm ci --prefer-offline 2>&1 | tail -3
+  sudo -u "$APP_USER" env NODE_ENV=development npm ci --include=dev --prefer-offline 2>&1 | tail -3
   info "Building frontend…"
   sudo -u "$APP_USER" npm run build 2>&1 | tail -5
   info "Reloading PM2…"

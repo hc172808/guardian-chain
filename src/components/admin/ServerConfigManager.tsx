@@ -45,6 +45,7 @@ interface ConfigValues {
   WHATSAPP_TOKEN: string;
   WHATSAPP_PHONE_ID: string;
   GYDS_BOOTSTRAP_NODES: string;
+  GYDS_NODE_SCRIPTS_URL: string;
   GYDS_RPC_URL: string;
   GYDS_RPC_BACKUP_URLS: string;
   GYDS_LOCAL_RPC_URL: string;
@@ -81,6 +82,7 @@ const EMPTY: ConfigValues = {
   SMTP_HOST: '', SMTP_PORT: '587', SMTP_USER: '', SMTP_PASS: '', SMTP_FROM: '',
   WHATSAPP_TOKEN: '', WHATSAPP_PHONE_ID: '',
   GYDS_BOOTSTRAP_NODES: '',
+  GYDS_NODE_SCRIPTS_URL: '',
   GYDS_RPC_URL: '', GYDS_RPC_BACKUP_URLS: '', GYDS_LOCAL_RPC_URL: '',
   GYDS_SWAP_WGYDS_ADDRESS: '', GYDS_SWAP_FACTORY_ADDRESS: '',
   GYDS_SWAP_ROUTER_ADDRESS: '', GYDS_SWAP_FARM_ADDRESS: '',
@@ -638,6 +640,17 @@ export function ServerConfigManager() {
             value={values.GYDS_BOOTSTRAP_NODES}
             onChange={e => set('GYDS_BOOTSTRAP_NODES')(e.target.value)}
             placeholder="enode://abc123...@bootnode1.netlifegy.com:30303,enode://def456...@bootnode2.netlifegy.com:30303"
+            className="bg-black/20 border-border/40 font-mono text-sm"
+          />
+        </Field>
+        <Field
+          label="Node scripts repository / URL (optional)"
+          hint="Leave blank to use the bundled guardian-chain scripts. Set a GitHub owner/repo such as hc172808/gyds-explorer, a GitHub repo URL, or a raw scripts base URL. The dashboard Node Installer copies commands using this source and falls back to bundled scripts."
+        >
+          <Input
+            value={values.GYDS_NODE_SCRIPTS_URL}
+            onChange={e => set('GYDS_NODE_SCRIPTS_URL')(e.target.value)}
+            placeholder="hc172808/gyds-explorer"
             className="bg-black/20 border-border/40 font-mono text-sm"
           />
         </Field>

@@ -183,8 +183,8 @@ fi
 
 if $INSTALL_LITENODE; then
   # Lite node runs as a regular user (not root), so install for the SUDO_USER
-  TARGET_USER="${NODE_USER:-${SUDO_USER:-$USER}}"
-  if [[ "$TARGET_USER" == "root" ]] && getent passwd ubuntu >/dev/null; then
+  TARGET_USER="${NODE_USER:-${SUDO_USER:-${USER:-}}}"
+  if [[ -z "$TARGET_USER" || "$TARGET_USER" == "root" ]] && getent passwd ubuntu >/dev/null 2>&1; then
     TARGET_USER="ubuntu"
   fi
   if ! id -u "$TARGET_USER" >/dev/null 2>&1; then

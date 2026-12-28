@@ -67,7 +67,9 @@ gyds_load_or_create_credentials() {
   )
 
   mkdir -p "$(dirname "$file")"
-  umask 077
+  # Do not change the process umask here: it would leak into every child script
+  # (it previously created apt keyrings mode 0600, breaking apt's _apt user).
+  # The credentials file itself is restricted explicitly with chmod 600 below.
 
   # Keep non-managed entries from an earlier run (recorded NODE_KEY_FILE paths).
   if [[ -f "$file" ]]; then

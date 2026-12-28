@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { GlassCard } from '@/components/ui/GlassCard';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -101,6 +101,131 @@ const INSTALL_SCRIPTS: Record<NodeType, string> = {
 };
 
 const NODE_SCRIPTS_URL = 'https://raw.githubusercontent.com/hc172808/guardian-chain/main/public/scripts';
+const NODE_SCRIPTS_SOURCE_PATTERN = /^[A-Za-z0-9._:/@-]{1,300}$/;
+// Roles supported by gyds-explorer's node-setup.sh (NODE_TYPE=main|full|lite|rpc|boost|validator).
+const EXTERNAL_NODE_TYPES: Partial<Record<NodeType, string>> = {
+  genesis: 'main',
+  fullnode: 'full',
+  litenode: 'lite',
+  rpcnode: 'rpc',
+  boostnode: 'boost',
+  validatornode: 'validator',
+};
+
+// Shared bash prelude for install/uninstall commands. The default source is the
+// guardian-chain scripts; an optional source (for example hc172808/gyds-explorer)
+// is resolved from a GitHub repo, a raw URL, or the local checkout fallback.
+const buildScriptFetchPrelude = (customSource: string): string[] => {
+  const source = NODE_SCRIPTS_SOURCE_PATTERN.test(customSource) ? customSource : '';
+  return [
+    '# Fetch GYDSchain installer scripts; an optional custom repository is used when configured.',
+    'set -euo pipefail',
+    'PROJECT_ROOT="${PROJECT_ROOT:-$PWD}"',
+    'export PROJECT_ROOT',
+    `DEFAULT_NODE_SCRIPTS_URL="${NODE_SCRIPTS_URL}"`,
+    `CUSTOM_NODE_SCRIPTS_SOURCE="\${GYDS_NODE_SCRIPTS_URL:-${source}}"`,
+    'NODE_SCRIPTS_URL="${CUSTOM_NODE_SCRIPTS_SOURCE:-$DEFAULT_NODE_SCRIPTS_URL}"',
+    'SCRIPT_CACHE_DIR="$(mktemp -d)"',
+    'chmod 755 "$SCRIPT_CACHE_DIR"',
+    'trap \'rm -rf "$SCRIPT_CACHE_DIR"\' EXIT',
+    'REPO_SCRIPTS_DIR=""',
+    'EXTERNAL_NODE_SETUP=""',
+    'node_script_bases() {',
+    '  local spec="$1" repo="" branch="main" owner name',
+    '  case "$spec" in',
+    '    *raw.githubusercontent.com*) printf \'%s\\n\' "${spec%/}"; return 0 ;;',
+    '    http://*|https://*)',
+    '      case "$spec" in',
+    '        *github.com/*) repo="${spec#*github.com/}" ;;',
+    '        *) printf \'%s\\n\' "${spec%/}"; return 0 ;;',
+    '      esac',
+    '      ;;',
+    '    */*) repo="$spec" ;;',
+    '    *) return 0 ;;',
+    '  esac',
+    '  repo="${repo%.git}"',
+    '  repo="${repo%/}"',
+    '  if [[ "$repo" == *@* ]]; then branch="${repo##*@}"; repo="${repo%@*}"; fi',
+    '  owner="${repo%%/*}"',
+    '  name="${repo#*/}"',
+    '  name="${name%%/*}"',
+    '  [[ -n "$owner" && -n "$name" ]] || return 0',
+    '  printf \'%s\\n\' \\',
+    '    "https://raw.githubusercontent.com/${owner}/${name}/${branch}/public/scripts" \\',
+    '    "https://raw.githubusercontent.com/${owner}/${name}/${branch}/scripts" \\',
+    '    "https://raw.githubusercontent.com/${owner}/${name}/${branch}"',
+    '}',
+    'prepare_repo_scripts() {',
+    '  local spec="$1" repo="" branch="main" owner name dir candidate',
+    '  [[ -n "$REPO_SCRIPTS_DIR" ]] && return 0',
+    '  repo="${spec%.git}"',
+    '  repo="${repo%/}"',
+    '  case "$repo" in',
+    '    http://*|https://*) case "$repo" in *github.com/*) repo="${repo#*github.com/}" ;; *) return 1 ;; esac ;;',
+    '  esac',
+    '  [[ "$repo" == */* ]] || return 1',
+    '  if [[ "$repo" == *@* ]]; then branch="${repo##*@}"; repo="${repo%@*}"; fi',
+    '  owner="${repo%%/*}"',
+    '  name="${repo#*/}"',
+    '  name="${name%%/*}"',
+    '  [[ -n "$owner" && -n "$name" ]] || return 1',
+    '  command -v git >/dev/null 2>&1 || return 1',
+    '  dir="$SCRIPT_CACHE_DIR/repo"',
+    '  git clone --quiet --depth 1 --branch "$branch" "https://github.com/${owner}/${name}.git" "$dir" >/dev/null 2>&1 || return 1',
+    '  for candidate in "$dir/public/scripts" "$dir/scripts" "$dir"; do',
+    '    if [[ -f "$candidate/install-fullnode.sh" || -f "$candidate/install-litenode.sh" || -f "$candidate/install-bootnode.sh" || -f "$candidate/node-setup.sh" ]]; then',
+    '      REPO_SCRIPTS_DIR="$candidate"',
+    '      [[ -f "$candidate/node-setup.sh" ]] && EXTERNAL_NODE_SETUP="$candidate/node-setup.sh"',
+    '      return 0',
+    '    fi',
+    '  done',
+    '  candidate="$(find "$dir" -type f \\( -name install-fullnode.sh -o -name install-litenode.sh -o -name install-bootnode.sh -o -name node-setup.sh \\) 2>/dev/null | head -n 1)"',
+    '  [[ -n "$candidate" ]] || return 1',
+    '  REPO_SCRIPTS_DIR="$(dirname "$candidate")"',
+    '  [[ "$(basename "$candidate")" == "node-setup.sh" ]] && EXTERNAL_NODE_SETUP="$candidate"',
+    '  return 0',
+    '}',
+    'fetch_node_script() {',
+    '  local name="$1" destination="$SCRIPT_CACHE_DIR/$1" local_script="$PROJECT_ROOT/public/scripts/$1" base',
+    '  if [[ -n "$REPO_SCRIPTS_DIR" && -f "$REPO_SCRIPTS_DIR/$name" ]]; then',
+    '    cp "$REPO_SCRIPTS_DIR/$name" "$destination"',
+    '    chmod 644 "$destination"',
+    '    printf \'Fetched %s from cloned repository\\n\' "$name" >&2',
+    '    printf \'%s\\n\' "$destination"',
+    '    return 0',
+    '  fi',
+    '  while IFS= read -r base; do',
+    '    [[ -n "$base" ]] || continue',
+    '    if command -v curl >/dev/null 2>&1 && curl -fsSL --connect-timeout 5 --max-time 15 "$base/$name" -o "$destination" 2>/dev/null; then',
+    '      chmod 644 "$destination"',
+    '      printf \'Fetched %s from GitHub\\n\' "$name" >&2',
+    '      printf \'%s\\n\' "$destination"',
+    '      return 0',
+    '    fi',
+    '  done < <(node_script_bases "$NODE_SCRIPTS_URL")',
+    '  if [[ -f "$local_script" ]]; then',
+    '    cp "$local_script" "$destination"',
+    '    chmod 644 "$destination"',
+    '    printf \'GitHub unavailable; using local %s\\n\' "$name" >&2',
+    '    printf \'%s\\n\' "$destination"',
+    '    return 0',
+    '  fi',
+    '  printf \'Could not fetch %s and no local copy exists at %s\\n\' "$name" "$local_script" >&2',
+    '  return 1',
+    '}',
+    'prepare_repo_scripts "$NODE_SCRIPTS_URL" >/dev/null 2>&1 || true',
+    'if [[ -z "$EXTERNAL_NODE_SETUP" ]]; then',
+    '  fetch_node_script node-network.sh >/dev/null',
+    '  fetch_node_script node-profile.sh >/dev/null',
+    '  fetch_node_script node-source-preflight.sh >/dev/null',
+    '  fetch_node_script apt-helpers.sh >/dev/null',
+    'fi',
+    'if [[ -n "$EXTERNAL_NODE_SETUP" ]]; then',
+    '  printf \'Using node-setup.sh from the selected node scripts repository\\n\' >&2',
+    'fi',
+    '',
+  ];
+};
 
 export function NodeInstaller() {
   const [selected, setSelected] = useState<Record<NodeType, boolean>>({
@@ -118,8 +243,35 @@ export function NodeInstaller() {
   const [nodeWgKey, setNodeWgKey]         = useState('');
   const [registering, setRegistering]     = useState(false);
   const [registered, setRegistered]       = useState<string[]>([]);
+  const [nodeScriptsSource, setNodeScriptsSource] = useState('');
+  const [nodeScriptsSourceError, setNodeScriptsSourceError] = useState('');
   const { toast } = useToast();
   const { user } = useAuth();
+
+  useEffect(() => {
+    let cancelled = false;
+    fetch('/api/admin/server-config', { credentials: 'include' })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        const saved = data?.values?.GYDS_NODE_SCRIPTS_URL;
+        if (!cancelled && typeof saved === 'string' && NODE_SCRIPTS_SOURCE_PATTERN.test(saved)) {
+          setNodeScriptsSource(saved);
+        }
+      })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, []);
+
+  const updateNodeScriptsSource = (value: string) => {
+    setNodeScriptsSource(value);
+    const trimmed = value.trim();
+    setNodeScriptsSourceError(
+      trimmed && !NODE_SCRIPTS_SOURCE_PATTERN.test(trimmed)
+        ? 'Use only letters, digits, . _ : / @ - (for example hc172808/gyds-explorer).'
+        : '',
+    );
+  };
+  const customNodeScriptsSource = nodeScriptsSourceError ? '' : nodeScriptsSource.trim();
 
   const anySelected = Object.values(selected).some(Boolean);
   const selectedNodes = NODE_OPTIONS.filter(n => selected[n.id]);
@@ -129,34 +281,7 @@ export function NodeInstaller() {
 
   const buildBashCommand = (): string => {
     const lines: string[] = [
-      '# Fetch GYDSchain installer scripts from guardian-chain; use the local checkout if unavailable.',
-      'set -euo pipefail',
-      'PROJECT_ROOT="${PROJECT_ROOT:-$PWD}"',
-      'export PROJECT_ROOT',
-      `NODE_SCRIPTS_URL="\${GYDS_NODE_SCRIPTS_URL:-${NODE_SCRIPTS_URL}}"`,
-      'SCRIPT_CACHE_DIR="$(mktemp -d)"',
-      'chmod 755 "$SCRIPT_CACHE_DIR"',
-      'trap \'rm -rf "$SCRIPT_CACHE_DIR"\' EXIT',
-      'fetch_node_script() {',
-      '  local name="$1" destination="$SCRIPT_CACHE_DIR/$1" local_script="$PROJECT_ROOT/public/scripts/$1"',
-      '  if command -v curl >/dev/null 2>&1 && curl -fsSL --connect-timeout 5 --max-time 15 "$NODE_SCRIPTS_URL/$name" -o "$destination" 2>/dev/null; then',
-      '    chmod 644 "$destination"',
-      '    printf \'Fetched %s from GitHub\\n\' "$name" >&2',
-      '  elif [[ -f "$local_script" ]]; then',
-      '    cp "$local_script" "$destination"',
-      '    chmod 644 "$destination"',
-      '    printf \'GitHub unavailable; using local %s\\n\' "$name" >&2',
-      '  else',
-      '    printf \'Could not fetch %s and no local copy exists at %s\\n\' "$name" "$local_script" >&2',
-      '    return 1',
-      '  fi',
-      '  printf \'%s\\n\' "$destination"',
-      '}',
-      // These installers source helpers relative to their own script directory.
-      'NODE_NETWORK_SCRIPT="$(fetch_node_script node-network.sh)"',
-      'NODE_PROFILE_SCRIPT="$(fetch_node_script node-profile.sh)"',
-      'fetch_node_script node-source-preflight.sh >/dev/null',
-      '',
+      ...buildScriptFetchPrelude(customNodeScriptsSource),
     ];
     selectedNodes.forEach(n => {
       lines.push(`# ── Install ${n.label}`);
@@ -168,15 +293,31 @@ export function NodeInstaller() {
         return;
       }
       const envCommand = n.needsRoot ? 'sudo env' : 'env';
-      lines.push(`SCRIPT_PATH="$(fetch_node_script ${INSTALL_SCRIPTS[n.id]})"`);
-      if (n.id === 'genesis') {
-        lines.push(`${envCommand} PROJECT_ROOT="$PROJECT_ROOT" CHAIN_ID=198282 STORAGE_SIZE=500 bash "$SCRIPT_PATH"`);
-      } else {
-        lines.push(`${envCommand} PROJECT_ROOT="$PROJECT_ROOT" BLOCK_TIME=${blockTime} ENABLE_MINING=${enableMining} WG_SERVER_ENDPOINT=${wgEndpoint} \\`);
-        if (genesisBootstrap && (n.id === 'fullnode' || n.id === 'validatornode' || n.id === 'bootnode')) {
-          lines.push(`  GYDS_BOOTSTRAP_NODES="${genesisBootstrap}" \\`);
+      const emitBundledInstall = () => {
+        lines.push(`SCRIPT_PATH="$(fetch_node_script ${INSTALL_SCRIPTS[n.id]})"`);
+        if (n.id === 'genesis') {
+          lines.push(`${envCommand} PROJECT_ROOT="$PROJECT_ROOT" CHAIN_ID=198282 STORAGE_SIZE=500 bash "$SCRIPT_PATH"`);
+        } else {
+          lines.push(`${envCommand} PROJECT_ROOT="$PROJECT_ROOT" BLOCK_TIME=${blockTime} ENABLE_MINING=${enableMining} WG_SERVER_ENDPOINT=${wgEndpoint} \\`);
+          if (genesisBootstrap && (n.id === 'fullnode' || n.id === 'validatornode' || n.id === 'bootnode')) {
+            lines.push(`  GYDS_BOOTSTRAP_NODES="${genesisBootstrap}" \\`);
+          }
+          lines.push(`  bash "$SCRIPT_PATH"`);
         }
-        lines.push(`  bash "$SCRIPT_PATH"`);
+      };
+      const externalType = EXTERNAL_NODE_TYPES[n.id];
+      if (externalType) {
+        lines.push('if [[ -n "$EXTERNAL_NODE_SETUP" ]]; then');
+        lines.push(`  # ${n.label}: use node-setup.sh from the configured node scripts repository when it provides one.`);
+        lines.push(`  sudo env NODE_TYPE=${externalType} bash "$EXTERNAL_NODE_SETUP"`);
+        lines.push('else');
+        emitBundledInstall();
+        lines.push('fi');
+      } else {
+        if (n.id === 'bootnode' && customNodeScriptsSource) {
+          lines.push('# Bootnode uses the bundled guardian-chain script; node-setup.sh has no bootnode role.');
+        }
+        emitBundledInstall();
       }
       lines.push('');
     });
@@ -188,28 +329,7 @@ export function NodeInstaller() {
     const needsRoot = selectedNodes.some((node) => node.needsRoot);
     return [
       '# Stops and removes selected GYDS node services and binaries; chain data, wallets, configs, and logs are kept.',
-      'set -euo pipefail',
-      'PROJECT_ROOT="${PROJECT_ROOT:-$PWD}"',
-      'export PROJECT_ROOT',
-      `NODE_SCRIPTS_URL="\${GYDS_NODE_SCRIPTS_URL:-${NODE_SCRIPTS_URL}}"`,
-      'SCRIPT_CACHE_DIR="$(mktemp -d)"',
-      'chmod 755 "$SCRIPT_CACHE_DIR"',
-      'trap \'rm -rf "$SCRIPT_CACHE_DIR"\' EXIT',
-      'fetch_node_script() {',
-      '  local name="$1" destination="$SCRIPT_CACHE_DIR/$1" local_script="$PROJECT_ROOT/public/scripts/$1"',
-      '  if command -v curl >/dev/null 2>&1 && curl -fsSL --connect-timeout 5 --max-time 15 "$NODE_SCRIPTS_URL/$name" -o "$destination" 2>/dev/null; then',
-      '    chmod 644 "$destination"',
-      '    printf \'Fetched %s from GitHub\\n\' "$name" >&2',
-      '  elif [[ -f "$local_script" ]]; then',
-      '    cp "$local_script" "$destination"',
-      '    chmod 644 "$destination"',
-      '    printf \'GitHub unavailable; using local %s\\n\' "$name" >&2',
-      '  else',
-      '    printf \'Could not fetch %s and no local copy exists at %s\\n\' "$name" "$local_script" >&2',
-      '    return 1',
-      '  fi',
-      '  printf \'%s\\n\' "$destination"',
-      '}',
+      ...buildScriptFetchPrelude(customNodeScriptsSource),
       'SCRIPT_PATH="$(fetch_node_script uninstall-node.sh)"',
       needsRoot
         ? `sudo env NODE_INSTALL_USER="\${SUDO_USER:-$USER}" bash "$SCRIPT_PATH" ${roles}`
@@ -337,8 +457,24 @@ export function NodeInstaller() {
       {/* Node script source policy and node settings */}
       <GlassCard className="p-6 space-y-4">
         <h4 className="font-medium">Node scripts and local source</h4>
+        <div className="space-y-2">
+          <Label>Node scripts source (optional)</Label>
+          <Input
+            value={nodeScriptsSource}
+            onChange={e => updateNodeScriptsSource(e.target.value)}
+            placeholder="hc172808/gyds-explorer"
+            data-testid="input-node-scripts-source"
+            className="font-mono text-sm"
+          />
+          <p className="text-xs text-muted-foreground">
+            Leave blank to use the bundled guardian-chain scripts. Enter a GitHub owner/repo (for example <code>hc172808/gyds-explorer</code>), a GitHub repo URL, or a raw scripts base URL; add <code>@branch</code> to pick a branch. The same value can be saved permanently in Admin → Server Config.
+          </p>
+          {nodeScriptsSourceError && (
+            <p className="text-xs text-destructive" data-testid="error-node-scripts-source">{nodeScriptsSourceError}</p>
+          )}
+        </div>
         <div className="rounded-lg border border-primary/20 bg-primary/5 p-3 text-sm text-muted-foreground" data-testid="notice-local-node-source">
-          Installer scripts are fetched from <code>hc172808/guardian-chain/public/scripts</code> first, then use the local script if GitHub is unavailable. Node code is still built from the source bundled in this project; separate node repositories are not fetched. Review <code>nodes-requirements.md</code> before using these sources on a public network.
+          Installer scripts are fetched from <code>hc172808/guardian-chain/public/scripts</code> (or the optional source above, such as <code>hc172808/gyds-explorer</code>) first, then use the local script if GitHub is unavailable. Node code is still built from the source bundled in this project; separate node repositories are not fetched. Review <code>nodes-requirements.md</code> before using these sources on a public network.
         </div>
 
         {/* Genesis warning */}

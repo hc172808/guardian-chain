@@ -88,7 +88,7 @@ bash "$SCRIPT_DIR/node-source-preflight.sh" "$PROJECT_ROOT" bootnode "$SRC_DIR"
 # ---------------------- 1. System packages ----------------------
 log "Updating apt and installing prerequisites..."
 export DEBIAN_FRONTEND=noninteractive
-apt-get update -y
+apt_update_safe
 apt-get install -y curl wget git build-essential ufw fail2ban openssl ca-certificates
 
 # Never advertise localhost or a private interface to remote peers.
@@ -116,7 +116,11 @@ fi
 
 log "Creating directories..."
 mkdir -p "${BOOTNODE_DIR}" "${LOG_DIR}" "$(dirname "${CONFIG_FILE}")"
-chown -R "${GYDS_USER}:${GYDS_USER}" "${GYDS_HOME}" "${LOG_DIR}"
+chown -R "${GYDS_USER}:${GYDS_USER}" "${GYDS_HOME}"
+# /var/log/gydschain is shared with the dashboard API (PM2) and other nodes;
+# only take ownership of the bootnode's own log files, never the directory.
+touch "${LOG_DIR}/bootnode.log" "${LOG_DIR}/bootnode-error.log"
+chown "${GYDS_USER}:${GYDS_USER}" "${LOG_DIR}/bootnode.log" "${LOG_DIR}/bootnode-error.log"
 chmod 750 "${BOOTNODE_DIR}"
 
 # ---------------------- 4. Build the binary ----------------------
@@ -137,10 +141,20 @@ grep -Fqx "module chaincore" "${SRC_DIR}/go.mod" || {
 
 log "Building gyds-bootnode from ${SRC_DIR}..."
 BUILD_TMP="$(mktemp -d)"
-cp -r "${SRC_DIR}" "${BUILD_TMP}/blockchain-go"
-pushd "${BUILD_TMP}/blockchain-go" >/dev/null
+mkdir -p "${BUILD_TMP}/public" "${BUILD_TMP}/node-fixes"
+cp -r "${SRC_DIR}" "${BUILD_TMP}/public/blockchain-go"
+# public/blockchain-go/go.mod replaces github.com/gydschain/node-common with
+# ../../node-fixes/common, so copy the shared module into the same relative
+# location inside the temporary build tree.
+COMMON_SRC="$(cd "$(dirname "${SRC_DIR}")/.." && pwd)/node-fixes/common"
+if [[ -d "${COMMON_SRC}" ]]; then
+  cp -r "${COMMON_SRC}" "${BUILD_TMP}/node-fixes/common"
+fi
+# The build runs as the unprivileged node user, so give it its own copy.
+chown -R "${GYDS_USER}:${GYDS_USER}" "${BUILD_TMP}"
+pushd "${BUILD_TMP}/public/blockchain-go" >/dev/null
 sudo -u "${GYDS_USER}" -H env HOME="${GYDS_HOME}" PATH="$PATH" \
-  sh -c 'cd "$1" && go mod download && go build -ldflags "-s -w" -o "$2" ./cmd/bootnode' sh "${SRC_DIR}" "${BUILD_TMP}/gyds-bootnode"
+  sh -c 'cd "$1" && go mod download && go build -ldflags "-s -w" -o "$2" ./cmd/bootnode' sh "${BUILD_TMP}/public/blockchain-go" "${BUILD_TMP}/gyds-bootnode"
 popd >/dev/null
 
 install -m 0755 -o root -g root "${BUILD_TMP}/gyds-bootnode" "${BIN_PATH}"

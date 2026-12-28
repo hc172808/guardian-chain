@@ -109,7 +109,10 @@ esac
 log "[1/6] Installing dependencies..."
 if [[ "$OS" == "Linux" ]]; then
   if command -v apt-get &>/dev/null; then
-    sudo apt-get update -qq
+    if [[ "$EUID" -ne 0 ]] && command -v sudo >/dev/null 2>&1; then
+      APT_HELPERS_ROOT=(sudo)
+    fi
+    apt_update_safe
     PACKAGES=(build-essential git curl wget jq ca-certificates openssl)
     [[ -n "$RPC_DOMAIN" ]] && PACKAGES+=(nginx certbot python3-certbot-nginx)
     sudo apt-get install -y --no-install-recommends "${PACKAGES[@]}"
@@ -256,12 +259,13 @@ fi
   # when already root or when passwordless sudo is available; otherwise print
   # the exact one-time command instead of silently implying boot support.
   if command -v loginctl >/dev/null 2>&1; then
-    LINGER_STATE="$(loginctl show-user "$USER" -p Linger --value 2>/dev/null || true)"
+    LINGER_USER="${USER:-$(id -un)}"
+    LINGER_STATE="$(loginctl show-user "$LINGER_USER" -p Linger --value 2>/dev/null || true)"
     if [[ "$LINGER_STATE" != "yes" ]]; then
       if [[ "$EUID" -eq 0 ]]; then
-        loginctl enable-linger "$USER" && LINGER_STATE="yes" || true
+        loginctl enable-linger "$LINGER_USER" && LINGER_STATE="yes" || true
       elif command -v sudo >/dev/null 2>&1; then
-        if sudo loginctl enable-linger "$USER" 2>/dev/null; then
+        if sudo loginctl enable-linger "$LINGER_USER" 2>/dev/null; then
           LINGER_STATE="yes"
         fi
       fi
@@ -270,7 +274,7 @@ fi
       echo "✓ User lingering is enabled; the lite-node service can start at system boot."
     else
       echo "⚠ Boot autostart needs one privileged setup command:"
-      echo "  sudo loginctl enable-linger $USER"
+      echo "  sudo loginctl enable-linger $LINGER_USER"
     fi
   else
     echo "⚠ loginctl is unavailable; user systemd autostart may require logging in after reboot."

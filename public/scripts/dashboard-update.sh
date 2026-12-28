@@ -71,7 +71,7 @@ status pulling
 changed=1
 git -C "$APP_DIR" pull --ff-only origin "$branch" >> "$LOG" 2>&1
 status installing
-(cd "$APP_DIR" && npm ci --legacy-peer-deps) >> "$LOG" 2>&1
+(cd "$APP_DIR" && NODE_ENV=development npm ci --include=dev --legacy-peer-deps) >> "$LOG" 2>&1
 status building
 (cd "$APP_DIR" && npm run build) >> "$LOG" 2>&1
 status restarting

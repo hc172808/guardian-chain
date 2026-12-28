@@ -13,6 +13,13 @@
 
 set -e
 
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+if [[ -r "${SCRIPT_DIR}/apt-helpers.sh" ]]; then
+  # shellcheck source=/dev/null
+  source "${SCRIPT_DIR}/apt-helpers.sh"
+fi
+declare -F apt_update_safe >/dev/null 2>&1 || apt_update_safe() { DEBIAN_FRONTEND=noninteractive apt-get update -qq; }
+
 WG_IF="wg0"
 WG_PORT="51820"
 SUBNET="10.0.0.0/24"
@@ -49,7 +56,7 @@ done
 # Install WireGuard if missing
 if ! command -v wg >/dev/null 2>&1; then
     log "Installing WireGuard..."
-    apt-get update -qq && apt-get install -y wireguard
+    apt_update_safe && apt-get install -y --no-install-recommends wireguard-tools
 fi
 
 mkdir -p "$CONFIG_DIR" "$STATE_DIR"
