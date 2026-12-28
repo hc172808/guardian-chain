@@ -1,5 +1,7 @@
 const RPC_TIMEOUT_MS = 2_500;
 
+export { normalizeNodeRpcUrl } from "./nodeRpcProbe";
+
 export interface GenesisRpcSnapshot {
   chainId: number;
   genesisHash: string;
@@ -12,35 +14,6 @@ function parseRpcQuantity(value: unknown): number | null {
   try {
     const parsed = BigInt(value);
     return parsed <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(parsed) : null;
-  } catch {
-    return null;
-  }
-}
-
-export function normalizeNodeRpcUrl(hostValue: unknown, portValue: unknown, defaultPort: number): string | null {
-  if (typeof hostValue !== "string" || !hostValue.trim()) return null;
-  const host = hostValue.trim();
-  const hasScheme = /^[A-Za-z][A-Za-z0-9+.-]*:\/\//.test(host);
-  const rawUrl = hasScheme
-    ? host
-    : `http://${host.match(/:/g)?.length && host.match(/:/g)!.length > 1 && !host.startsWith("[") ? `[${host}]` : host}`;
-
-  try {
-    const url = new URL(rawUrl);
-    if (url.protocol !== "http:" && url.protocol !== "https:") return null;
-    if (url.username || url.password) return null;
-    if (!url.port && !hasScheme) {
-      const parsedPort = Number(portValue);
-      const port = Number.isInteger(parsedPort) && parsedPort > 0 && parsedPort <= 65_535
-        ? parsedPort
-        : defaultPort;
-      url.port = String(port);
-    }
-    url.search = "";
-    url.hash = "";
-    return url.pathname === "/"
-      ? `${url.origin}/`
-      : url.toString().replace(/\/+$/, "");
   } catch {
     return null;
   }

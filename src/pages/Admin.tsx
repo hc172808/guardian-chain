@@ -1292,17 +1292,18 @@ const AdminContent = () => {
               {showAddNodeForm && (
                 <div className="space-y-3 pt-1">
                   <p className="text-xs text-muted-foreground">
-                    For a node on this same server, use <code className="bg-background/50 px-1 rounded">127.0.0.1:8545</code>.
-                    <code className="bg-background/50 px-1 rounded ml-1">0.0.0.0</code> is a bind address and is resolved to localhost here.
-                    For remote nodes, use an IP or hostname that this server can reach.
+                    Enter the node's full JSON-RPC URL. Use <code className="bg-background/50 px-1 rounded">https://rpc.yourdomain.com</code> for an HTTPS reverse proxy (port 443 default),
+                    or <code className="bg-background/50 px-1 rounded">http://203.0.113.10:8545</code> for direct RPC. Local node RPC listens on <code className="bg-background/50 px-1 rounded">127.0.0.1</code> by default
+                    (fullnode 8545, rpc/validator/boost 8547, genesis 8544); <code className="bg-background/50 px-1 rounded">0.0.0.0</code> is a bind address and is resolved to localhost.
                   </p>
 
                   {/* Quick-fill shortcuts */}
                   <div className="flex flex-wrap gap-2">
                     <span className="text-xs text-muted-foreground self-center">Quick fill:</span>
                     {[
-                      { label: 'localhost:8545', value: 'http://127.0.0.1:8545' },
-                      { label: '0.0.0.0:8545', value: 'http://0.0.0.0:8545' },
+                      { label: '127.0.0.1:8545 fullnode', value: 'http://127.0.0.1:8545' },
+                      { label: '127.0.0.1:8544 genesis', value: 'http://127.0.0.1:8544' },
+                      { label: '127.0.0.1:8547 rpc/validator/boost', value: 'http://127.0.0.1:8547' },
                       ...(serverIp ? [{ label: `${serverIp}:8545`, value: `http://${serverIp}:8545` }] : []),
                     ].map(opt => (
                       <button
@@ -1331,7 +1332,7 @@ const AdminContent = () => {
                       <Input
                         value={addNodeUrl}
                         onChange={e => setAddNodeUrl(e.target.value)}
-                        placeholder="http://0.0.0.0:8545"
+                        placeholder="https://rpc.example.com or http://203.0.113.10:8545"
                         className="font-mono text-sm h-9"
                         onKeyDown={e => e.key === 'Enter' && handleAddNodeUrl()}
                       />
@@ -1368,7 +1369,7 @@ const AdminContent = () => {
                     <p className="text-xs text-muted-foreground font-mono">
                       Will connect to:{' '}
                       <span className="text-primary">
-                        {addNodeUrl.replace(/^(https?:\/\/)?(0\.0\.0\.0|::)(?=[:/]|$)/, 'http://127.0.0.1')}
+                        {addNodeUrl.trim().replace(/^(?:http:\/\/)?(?:0\.0\.0\.0|\[::\]|::)(?=[:/]|$)/i, 'http://127.0.0.1')}
                       </span>
                     </p>
                   )}

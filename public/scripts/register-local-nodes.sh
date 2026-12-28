@@ -167,10 +167,19 @@ SQL
   fi
 }
 
+service_rpc_port() {
+  local unit="$1" default_port="$2" port=""
+  if [[ -f "$unit" ]]; then
+    port="$(sed -n 's/^Environment=GYDS_RPC_PORT=\([0-9][0-9]*\).*/\1/p' "$unit" | head -1)"
+  fi
+  printf '%s' "${port:-$default_port}"
+}
+
 register_system_service() {
-  local node_type="$1" service="$2" port="$3" unit
+  local node_type="$1" service="$2" default_port="$3" unit port
   unit="${SYSTEMD_UNIT_DIR}/${service}.service"
   [[ -f "$unit" ]] || return 0
+  port="$(service_rpc_port "$unit" "$default_port")"
   local active=false
   if service_active "$service"; then active=true; fi
   register_node "$node_type" "$port" "$active"
@@ -180,7 +189,7 @@ register_system_service "fullnode" "gyds-fullnode" "8545"
 register_system_service "rpcnode" "gyds-rpcnode" "8547"
 register_system_service "validatornode" "gyds-validatornode" "8547"
 register_system_service "boostnode" "gyds-boostnode" "8547"
-register_system_service "genesis" "gyds-genesis" "8547"
+register_system_service "genesis" "gyds-genesis" "8544"
 register_system_service "bootnode" "gyds-bootnode" ""
 
 LITE_ACTIVE=false
@@ -188,7 +197,13 @@ if [[ -n "$NODE_HOME" ]] && user_lite_active "$NODE_HOME" "$NODE_USER"; then
   LITE_ACTIVE=true
 fi
 if [[ -n "$NODE_HOME" && -f "$SYSTEMD_USER_UNIT_DIR/gyds-litenode.service" ]]; then
-  register_node "litenode" "8547" "$LITE_ACTIVE"
+  LITE_CONFIG="${NODE_HOME}/.gydschain/config/node.env"
+  LITE_PORT="8545"
+  if [[ -r "$LITE_CONFIG" ]]; then
+    CONFIGURED_LITE_PORT="$(read_env_value "$LITE_CONFIG" LITE_RPC_PORT)"
+    [[ -n "$CONFIGURED_LITE_PORT" ]] && LITE_PORT="$CONFIGURED_LITE_PORT"
+  fi
+  register_node "litenode" "$LITE_PORT" "$LITE_ACTIVE"
 fi
 
 if (( REGISTERED_COUNT == 0 )); then

@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -237,10 +238,11 @@ func (s *Server) dispatch(req map[string]interface{}) interface{} {
 	case "eth_estimateGas":
 		return respond("0x5208")
 	case "eth_getBlockByNumber":
-		if tip != nil {
-			return respond(tip.ToMap())
+		block := resolveBlockByNumber(s.chain, req["params"])
+		if block == nil {
+			return respond(nil)
 		}
-		return respond(nil)
+		return respond(block.ToMap())
 	case "eth_getBlockByHash":
 		if tip != nil {
 			return respond(tip.ToMap())
@@ -343,4 +345,55 @@ func repeat(s string, n int) string {
 		copy(out[i*len(s):], s)
 	}
 	return string(out)
+}
+
+func parseBlockNumberParam(params interface{}, latest uint64) (uint64, bool) {
+	list, ok := params.([]interface{})
+	if !ok || len(list) == 0 {
+		return latest, true
+	}
+	switch v := list[0].(type) {
+	case string:
+		s := strings.ToLower(strings.TrimSpace(v))
+		switch s {
+		case "", "latest", "pending", "safe", "finalized":
+			return latest, true
+		case "earliest":
+			return 0, true
+		}
+		if strings.HasPrefix(s, "0x") {
+			n, err := strconv.ParseUint(s[2:], 16, 64)
+			return n, err == nil
+		}
+		n, err := strconv.ParseUint(s, 10, 64)
+		return n, err == nil
+	case float64:
+		if v < 0 {
+			return 0, false
+		}
+		return uint64(v), true
+	}
+	return 0, false
+}
+
+func resolveBlockByNumber(chain *core.Chain, params interface{}) *core.Block {
+	latest := uint64(0)
+	if tip := chain.Tip(); tip != nil {
+		latest = tip.Header.Number
+	}
+	number, ok := parseBlockNumberParam(params, latest)
+	if !ok {
+		return nil
+	}
+	if tip := chain.Tip(); tip != nil && tip.Header.Number == number {
+		return tip
+	}
+	block, err := chain.GetByNumber(number)
+	if err != nil || block == nil {
+		return nil
+	}
+	if block.Hash == "" {
+		block.Hash = block.ComputeHash()
+	}
+	return block
 }

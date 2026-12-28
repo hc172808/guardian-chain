@@ -250,6 +250,16 @@ check_contains "$REPO_ROOT/public/scripts/install-all-nodes.sh" '${USER:-}' "lit
 check_contains "$REPO_ROOT/public/scripts/deploy-dashboard.sh" "export -n NODE_ENV" "redeploy npm build keeps dev dependencies"
 check_contains "$REPO_ROOT/public/scripts/deploy-dashboard.sh" "api-out.log" "dashboard reclaims PM2 log ownership"
 check_contains "$REPO_ROOT/public/scripts/install-bootnode.sh" "bootnode-error.log" "bootnode only owns its own log files"
+check_contains "$REPO_ROOT/node-fixes/fullnode/rpc/server.go" "resolveBlockByNumber" "fullnode RPC serves eth_getBlockByNumber by requested number"
+check_contains "$REPO_ROOT/node-fixes/rpcnode/rpc/server.go" "resolveBlockByNumber" "rpcnode RPC serves eth_getBlockByNumber by requested number"
+check_contains "$REPO_ROOT/node-fixes/genesis/rpc/server.go" "resolveBlockByNumber" "genesis RPC serves eth_getBlockByNumber by requested number"
+check_contains "$REPO_ROOT/node-fixes/boostnode/rpc/server.go" "resolveBlockByNumber" "boostnode RPC serves eth_getBlockByNumber by requested number"
+check_contains "$REPO_ROOT/node-fixes/validatornode/rpc/server.go" "resolveBlockByNumber" "validator RPC serves eth_getBlockByNumber by requested number"
+check_contains "$REPO_ROOT/server/routes.ts" "parseNodeRpcTarget" "Add Node by URL supports https and explicit ports"
+check_contains "$REPO_ROOT/server/routes.ts" "rpc_url" "node endpoints store and use full RPC URLs"
+check_contains "$REPO_ROOT/server/startup-migrate.ts" "node_installations ADD COLUMN IF NOT EXISTS rpc_url" "node rpc_url migration"
+check_contains "$REPO_ROOT/src/components/admin/NodeInstaller.tsx" "NODE_RPC_PORTS" "node registration uses role-specific RPC ports"
+check_contains "$REPO_ROOT/public/scripts/register-local-nodes.sh" "GYDS_RPC_PORT" "local node registration reads configured RPC ports"
 check_contains "$REPO_ROOT/public/scripts/install-all-nodes.sh" "Skipping bootnode" "unsupported bootnode skipped during all-nodes install"
 check_contains "$REPO_ROOT/public/scripts/install-all-nodes.sh" "BOOTNODE_INSTALLED" "only report bootnode service when installed"
 check_contains "$REPO_ROOT/public/scripts/install-all-nodes.sh" "FAILED_NODES" "failed node roles are recorded without aborting other roles"
@@ -540,7 +550,10 @@ echo -e "${BOLD}[ 11 ] Help flag smoke test${NC}"
 # ═════════════════════════════════════════════════════════════════════════════
 for s in "${SCRIPTS[@]}"; do
   [[ ! -f "$s" ]] && continue
-  if bash "$s" --help 2>/dev/null | grep -q "Usage\|usage\|--" 2>/dev/null; then
+  # Capture the output before grepping: piping a short-lived script into
+  # `grep -q` can trigger SIGPIPE under pipefail and produce flaky failures.
+  help_output="$(bash "$s" --help 2>/dev/null || true)"
+  if grep -q "Usage\|usage\|--" <<< "$help_output"; then
     pass "--help works: $(basename "$s")"
   else
     warn "--help not implemented or no output: $(basename "$s")"
