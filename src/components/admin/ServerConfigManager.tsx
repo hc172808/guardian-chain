@@ -49,6 +49,26 @@ interface ConfigValues {
   GYDS_RPC_URL: string;
   GYDS_RPC_BACKUP_URLS: string;
   GYDS_LOCAL_RPC_URL: string;
+  GYDS_MAIN_NODE_ENODE: string;
+  GYDS_MAIN_NODE_IP: string;
+  GYDS_NODE_ENODES: string;
+  GYDS_FULL_NODE_ENODES: string;
+  GYDS_FULL_NODE_IPS: string;
+  GYDS_GENESIS_FILE: string;
+  GYDS_GENESIS_RPC_URL: string;
+  GYDS_MAIN_NODE_RPC_URL: string;
+  GYDS_NODE_RPC_URLS: string;
+  GYDS_FULLNODE_RPC_URLS: string;
+  GYDS_LITENODE_RPC_URLS: string;
+  GYDS_RPC_NODE_URLS: string;
+  GYDS_BOOSTNODE_RPC_URLS: string;
+  GYDS_VALIDATOR_RPC_URLS: string;
+  BRIDGE_RELAYER_SECRET: string;
+  GYDS_DEFI_CUSTODY_ADDRESS: string;
+  GYDS_VAULT_CONTRACTS: string;
+  ENABLE_SERVER_UPDATES: string;
+  DASHBOARD_UPDATE_STATE_DIR: string;
+  DASHBOARD_APP_DIR: string;
   GYDS_SWAP_WGYDS_ADDRESS: string;
   GYDS_SWAP_FACTORY_ADDRESS: string;
   GYDS_SWAP_ROUTER_ADDRESS: string;
@@ -84,6 +104,13 @@ const EMPTY: ConfigValues = {
   GYDS_BOOTSTRAP_NODES: '',
   GYDS_NODE_SCRIPTS_URL: '',
   GYDS_RPC_URL: '', GYDS_RPC_BACKUP_URLS: '', GYDS_LOCAL_RPC_URL: '',
+  GYDS_MAIN_NODE_ENODE: '', GYDS_MAIN_NODE_IP: '', GYDS_NODE_ENODES: '',
+  GYDS_FULL_NODE_ENODES: '', GYDS_FULL_NODE_IPS: '', GYDS_GENESIS_FILE: '',
+  GYDS_GENESIS_RPC_URL: '', GYDS_MAIN_NODE_RPC_URL: '', GYDS_NODE_RPC_URLS: '',
+  GYDS_FULLNODE_RPC_URLS: '', GYDS_LITENODE_RPC_URLS: '', GYDS_RPC_NODE_URLS: '',
+  GYDS_BOOSTNODE_RPC_URLS: '', GYDS_VALIDATOR_RPC_URLS: '',
+  BRIDGE_RELAYER_SECRET: '', GYDS_DEFI_CUSTODY_ADDRESS: '', GYDS_VAULT_CONTRACTS: '',
+  ENABLE_SERVER_UPDATES: 'true', DASHBOARD_UPDATE_STATE_DIR: '/var/lib/gydschain-updates', DASHBOARD_APP_DIR: '/var/www/gydschain',
   GYDS_SWAP_WGYDS_ADDRESS: '', GYDS_SWAP_FACTORY_ADDRESS: '',
   GYDS_SWAP_ROUTER_ADDRESS: '', GYDS_SWAP_FARM_ADDRESS: '',
   GYDS_USDT_TOKEN_ADDRESS: '', GYDS_GYD_TOKEN_ADDRESS: '',
@@ -99,7 +126,7 @@ interface TreasuryStatus {
 }
 
 const SECRET_KEYS: (keyof ConfigValues)[] = [
-  'GITHUB_TOKEN', 'HCAPTCHA_SECRET_KEY', 'TELEGRAM_BOT_TOKEN', 'SMTP_PASS', 'WHATSAPP_TOKEN',
+  'GITHUB_TOKEN', 'HCAPTCHA_SECRET_KEY', 'TELEGRAM_BOT_TOKEN', 'SMTP_PASS', 'WHATSAPP_TOKEN', 'BRIDGE_RELAYER_SECRET',
 ];
 
 function SecretInput({
@@ -680,6 +707,70 @@ export function ServerConfigManager() {
             className="bg-black/20 border-border/40 font-mono text-sm"
           />
         </Field>
+
+        <div className="pt-2 border-t border-border/20 space-y-4">
+          <p className="text-xs font-medium text-muted-foreground uppercase tracking-wide">Node enode &amp; RPC URLs (used by Genesis Time and node builder)</p>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <Field label="MAIN node enode URL" hint="P2P enode://... URL of the MAIN/genesis node. Used when building full/lite/rpc/boost/validator nodes.">
+              <Input value={values.GYDS_MAIN_NODE_ENODE} onChange={e => set('GYDS_MAIN_NODE_ENODE')(e.target.value)} placeholder="enode://<128 hex>@MAIN_IP:30303" className="bg-black/20 border-border/40 font-mono text-sm" />
+            </Field>
+            <Field label="MAIN node IP / host" hint="IP or hostname of the MAIN node; can be derived from the MAIN enode URL.">
+              <Input value={values.GYDS_MAIN_NODE_IP} onChange={e => set('GYDS_MAIN_NODE_IP')(e.target.value)} placeholder="203.0.113.10" className="bg-black/20 border-border/40 font-mono text-sm" />
+            </Field>
+            <Field label="All node enode URLs" hint="Comma/newline-separated enode URLs for your nodes (saved as GYDS_NODE_ENODES).">
+              <Input value={values.GYDS_NODE_ENODES} onChange={e => set('GYDS_NODE_ENODES')(e.target.value)} placeholder="enode://...,enode://..." className="bg-black/20 border-border/40 font-mono text-sm" />
+            </Field>
+            <Field label="FULL node enode URLs" hint="Comma-separated FULL node enode URLs (used by lite nodes for peering).">
+              <Input value={values.GYDS_FULL_NODE_ENODES} onChange={e => set('GYDS_FULL_NODE_ENODES')(e.target.value)} placeholder="enode://...@FULL_IP:30303" className="bg-black/20 border-border/40 font-mono text-sm" />
+            </Field>
+            <Field label="FULL node IPs" hint="Comma-separated FULL node IPs; derived from FULL enode URLs when left blank.">
+              <Input value={values.GYDS_FULL_NODE_IPS} onChange={e => set('GYDS_FULL_NODE_IPS')(e.target.value)} placeholder="203.0.113.11,203.0.113.12" className="bg-black/20 border-border/40 font-mono text-sm" />
+            </Field>
+            <Field label="genesis.json file path" hint="Absolute path on this server to the MAIN node's genesis.json used when building other node roles.">
+              <Input value={values.GYDS_GENESIS_FILE} onChange={e => set('GYDS_GENESIS_FILE')(e.target.value)} placeholder="/etc/gyds/genesis.json" className="bg-black/20 border-border/40 font-mono text-sm" />
+            </Field>
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            {([
+              ['GYDS_GENESIS_RPC_URL', 'Genesis / MAIN RPC URL'],
+              ['GYDS_MAIN_NODE_RPC_URL', 'MAIN node RPC URL'],
+              ['GYDS_NODE_RPC_URLS', 'All node RPC URLs'],
+              ['GYDS_FULLNODE_RPC_URLS', 'Fullnode RPC URLs'],
+              ['GYDS_LITENODE_RPC_URLS', 'Litenode RPC URLs'],
+              ['GYDS_RPC_NODE_URLS', 'RPC node URLs'],
+              ['GYDS_BOOSTNODE_RPC_URLS', 'Boostnode RPC URLs'],
+              ['GYDS_VALIDATOR_RPC_URLS', 'Validator RPC URLs'],
+            ] as const).map(([key, label]) => (
+              <Field key={key} label={label} hint={`Comma/newline separated http(s) JSON-RPC URLs (${key}).`}>
+                <Input value={values[key]} onChange={e => set(key)(e.target.value)} placeholder="http://SERVER_IP:8545" className="bg-black/20 border-border/40 font-mono text-sm" />
+              </Field>
+            ))}
+          </div>
+        </div>
+
+        <div className="pt-2 border-t border-border/20 space-y-4">
+          <p className="text-xs font-medium text-muted-foreground uppercase tracking-wide">Server auto-updates &amp; DeFi custody</p>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <Field label="Enable server-side updates" hint="Set to true to allow the admin Update button in production (requires ENABLE_SERVER_UPDATES=true and a writable update state directory).">
+              <Input value={values.ENABLE_SERVER_UPDATES} onChange={e => set('ENABLE_SERVER_UPDATES')(e.target.value)} placeholder="true" className="bg-black/20 border-border/40 font-mono text-sm" />
+            </Field>
+            <Field label="Dashboard update state directory" hint="Private state directory outside the app folder for update status/logs/locks.">
+              <Input value={values.DASHBOARD_UPDATE_STATE_DIR} onChange={e => set('DASHBOARD_UPDATE_STATE_DIR')(e.target.value)} placeholder="/var/lib/gydschain-updates" className="bg-black/20 border-border/40 font-mono text-sm" />
+            </Field>
+            <Field label="Dashboard app directory" hint="Deployed dashboard checkout used by the update worker.">
+              <Input value={values.DASHBOARD_APP_DIR} onChange={e => set('DASHBOARD_APP_DIR')(e.target.value)} placeholder="/var/www/gydschain" className="bg-black/20 border-border/40 font-mono text-sm" />
+            </Field>
+            <Field label="DeFi custody address" hint="Address that receives verified ledger escrow deposits (GYDS_DEFI_CUSTODY_ADDRESS).">
+              <Input value={values.GYDS_DEFI_CUSTODY_ADDRESS} onChange={e => set('GYDS_DEFI_CUSTODY_ADDRESS')(e.target.value)} placeholder="0x..." className="bg-black/20 border-border/40 font-mono text-sm" />
+            </Field>
+            <Field label="Vault contracts JSON" hint="JSON list of configured vaults for live totalAssets/capacity/currentApyBps reads (GYDS_VAULT_CONTRACTS).">
+              <Input value={values.GYDS_VAULT_CONTRACTS} onChange={e => set('GYDS_VAULT_CONTRACTS')(e.target.value)} placeholder='[{"id":"gyds-stake","name":"GYDS Vault","token":"GYDS","address":"0x..."}]' className="bg-black/20 border-border/40 font-mono text-sm" />
+            </Field>
+            <Field label="Bridge relayer secret" hint="Shared secret required by POST /api/bridge/relayer/confirm (BRIDGE_RELAYER_SECRET).">
+              <SecretInput id="bridge-relayer-secret" value={values.BRIDGE_RELAYER_SECRET} onChange={set('BRIDGE_RELAYER_SECRET')} placeholder="long random secret" />
+            </Field>
+          </div>
+        </div>
 
         <div className="pt-2 border-t border-border/20">
           <div className="flex items-center justify-between mb-2">

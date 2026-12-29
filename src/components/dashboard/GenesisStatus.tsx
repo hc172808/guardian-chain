@@ -17,6 +17,12 @@ import { useToast } from '@/hooks/use-toast';
 import { TOKENOMICS } from '@/config/wallets';
 import { NETWORK_BADGE, useNetwork } from '@/contexts/NetworkContext';
 
+interface GenesisAttempt {
+  url: string;
+  nodeType: string;
+  error: string;
+}
+
 interface GenesisState {
   founderAddress: string | null;
   genesisCreated: boolean;
@@ -25,6 +31,8 @@ interface GenesisState {
   initialSupplyWei: string | null;
   symbol: string;
   genesisReason: string | null;
+  attempts: GenesisAttempt[];
+  configuredRpcCount: number;
 }
 
 function getGenesisPendingHint(reason: string | null): string {
@@ -68,6 +76,8 @@ export const GenesisStatus = () => {
     initialSupplyWei: null,
     symbol: TOKENOMICS.symbol,
     genesisReason: null,
+    attempts: [],
+    configuredRpcCount: 0,
   });
   const [loading, setLoading] = useState(true);
 
@@ -111,6 +121,8 @@ export const GenesisStatus = () => {
               : genesisInfo?.error
                 ? String(genesisInfo.error) === 'request-failed' ? 'request-failed' : 'node-info-unavailable'
                 : null,
+          attempts: Array.isArray(genesisInfo?.attempts) ? genesisInfo.attempts : [],
+          configuredRpcCount: Number(genesisInfo?.configuredRpcCount) || 0,
         });
       } catch (error) {
         if (!active) return;
@@ -261,9 +273,20 @@ export const GenesisStatus = () => {
             }
           </p>
           {!state.genesisCreated && (
-            <p className="text-xs text-muted-foreground mt-1">
-              {getGenesisPendingHint(state.genesisReason)}
-            </p>
+            <>
+              <p className="text-xs text-muted-foreground mt-1">
+                {getGenesisPendingHint(state.genesisReason)}
+              </p>
+              {state.attempts.length > 0 && (
+                <div className="mt-2 space-y-1 text-[10px] font-mono text-muted-foreground/90">
+                  {state.attempts.slice(0, 4).map((attempt) => (
+                    <p key={`${attempt.url}-${attempt.nodeType}`} className="break-all">
+                      <span className="text-destructive">✗</span> {attempt.url} — {attempt.error}
+                    </p>
+                  ))}
+                </div>
+              )}
+            </>
           )}
         </div>
       </div>

@@ -9,6 +9,11 @@ export interface GenesisRpcSnapshot {
   initialSupplyWei: string | null;
 }
 
+export interface GenesisRpcDiagnosis {
+  snapshot: GenesisRpcSnapshot | null;
+  error?: string;
+}
+
 function parseRpcQuantity(value: unknown): number | null {
   if (typeof value !== "string" || !/^0x[0-9a-f]+$/i.test(value)) return null;
   try {
@@ -19,14 +24,14 @@ function parseRpcQuantity(value: unknown): number | null {
   }
 }
 
-export async function readGenesisSnapshotFromRpc(
+export async function diagnoseGenesisRpc(
   rpcUrl: string,
   expectedChainId: number,
   allocationAddresses: string[],
   fetcher: typeof fetch = fetch,
-): Promise<GenesisRpcSnapshot | null> {
+): Promise<GenesisRpcDiagnosis> {
   if (allocationAddresses.some((address) => !/^0x[0-9a-f]{40}$/i.test(address))) {
-    return null;
+    return { snapshot: null, error: "A configured genesis allocation address is invalid." };
   }
 
   const rpc = async (method: string, params: unknown[] = []) => {
@@ -48,12 +53,25 @@ export async function readGenesisSnapshotFromRpc(
       rpc("eth_getBlockByNumber", ["0x0", false]),
     ]);
     const chainId = parseRpcQuantity(chainIdValue);
-    if (chainId !== expectedChainId || !blockValue || typeof blockValue !== "object") return null;
+    if (chainId !== expectedChainId) {
+      return { snapshot: null, error: `Chain ID mismatch: RPC returned ${chainId ?? "unknown"}, expected ${expectedChainId}.` };
+    }
+    if (!blockValue || typeof blockValue !== "object") {
+      return { snapshot: null, error: "RPC did not return a block for eth_getBlockByNumber(\"0x0\")." };
+    }
 
     const block = blockValue as { number?: unknown; hash?: unknown; timestamp?: unknown };
     const blockNumber = parseRpcQuantity(block.number);
-    if (blockNumber !== 0 || typeof block.hash !== "string" || !/^0x[0-9a-f]{64}$/i.test(block.hash)) {
-      return null;
+    if (blockNumber !== 0) {
+      return {
+        snapshot: null,
+        error: blockNumber === null
+          ? "RPC returned a block without a valid number."
+          : `eth_getBlockByNumber("0x0") returned block #${blockNumber} instead of genesis block #0. Update/rebuild the node software so it returns the requested block.`,
+      };
+    }
+    if (typeof block.hash !== "string" || !/^0x[0-9a-f]{64}$/i.test(block.hash)) {
+      return { snapshot: null, error: "Genesis block does not include a valid 32-byte hash." };
     }
 
     let initialSupplyWei: string | null = null;
@@ -79,12 +97,26 @@ export async function readGenesisSnapshotFromRpc(
 
     const timestamp = parseRpcQuantity(block.timestamp);
     return {
-      chainId,
-      genesisHash: block.hash,
-      genesisTimestamp: timestamp,
-      initialSupplyWei,
+      snapshot: {
+        chainId,
+        genesisHash: block.hash,
+        genesisTimestamp: timestamp,
+        initialSupplyWei,
+      },
     };
-  } catch {
-    return null;
+  } catch (error: any) {
+    return {
+      snapshot: null,
+      error: String(error?.message ?? "RPC request failed.").slice(0, 220),
+    };
   }
+}
+
+export async function readGenesisSnapshotFromRpc(
+  rpcUrl: string,
+  expectedChainId: number,
+  allocationAddresses: string[],
+  fetcher: typeof fetch = fetch,
+): Promise<GenesisRpcSnapshot | null> {
+  return (await diagnoseGenesisRpc(rpcUrl, expectedChainId, allocationAddresses, fetcher)).snapshot;
 }
