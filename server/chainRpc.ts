@@ -9,17 +9,60 @@ function getRpcEndpoints(): string[] {
   return getConfiguredGydsRpcEndpoints();
 }
 
+function splitRpcList(...values: Array<string | undefined>): string[] {
+  return values.flatMap((value) =>
+    String(value ?? "")
+      .split(/[\s,]+/)
+      .map((url) => url.trim())
+      .filter(Boolean)
+  );
+}
+
 function getConfiguredRpcEndpoints(): string[] {
   const primary = process.env.GYDS_RPC_URL?.trim();
-  const backups = process.env.GYDS_RPC_BACKUP_URLS
-    ? process.env.GYDS_RPC_BACKUP_URLS.split(",").map((s) => s.trim()).filter(Boolean)
-    : [];
+  const backups = splitRpcList(process.env.GYDS_RPC_BACKUP_URLS);
   return [...new Set([primary, ...backups].filter((url): url is string => Boolean(url)))];
 }
 
+export function getConfiguredNodeRpcUrls(network: GydsNetwork = "mainnet"): string[] {
+  if (network === "testnet") {
+    return [...new Set(splitRpcList(
+      process.env.GYDS_TESTNET_LOCAL_RPC_URL,
+      process.env.GYDS_TESTNET_RPC_URL,
+      process.env.GYDS_TESTNET_RPC_BACKUP_URLS,
+      process.env.GYDS_TESTNET_NODE_RPC_URLS,
+      process.env.GYDS_TESTNET_FULLNODE_RPC_URLS,
+      process.env.GYDS_TESTNET_LITENODE_RPC_URLS,
+      process.env.GYDS_TESTNET_RPC_NODE_URLS,
+    ))];
+  }
+  if (network === "devnet") {
+    return [...new Set(splitRpcList(
+      process.env.GYDS_DEVNET_LOCAL_RPC_URL,
+      process.env.GYDS_DEVNET_RPC_URL,
+      process.env.GYDS_DEVNET_NODE_RPC_URLS,
+    ))];
+  }
+  return [...new Set(splitRpcList(
+    process.env.GYDS_LOCAL_RPC_URL,
+    ...getConfiguredRpcEndpoints(),
+    process.env.GYDS_NODE_RPC_URLS,
+    process.env.GYDS_MAIN_NODE_RPC_URL,
+    process.env.GYDS_GENESIS_RPC_URL,
+    process.env.GYDS_FULLNODE_RPC_URLS,
+    process.env.GYDS_LITENODE_RPC_URLS,
+    process.env.GYDS_RPC_NODE_URLS,
+    process.env.GYDS_BOOSTNODE_RPC_URLS,
+    process.env.GYDS_VALIDATOR_RPC_URLS,
+    process.env.GYDS_RPC_URL_2,
+    process.env.GYDS_RPC_URL_3,
+    process.env.GYDS_RPC_URL_4,
+    process.env.GYDS_RPC_URL_5,
+  ))];
+}
+
 export function getConfiguredGydsRpcEndpoints(): string[] {
-  const local = process.env.GYDS_LOCAL_RPC_URL?.trim();
-  return [...new Set([local, ...getConfiguredRpcEndpoints()].filter((url): url is string => Boolean(url)))];
+  return getConfiguredNodeRpcUrls("mainnet");
 }
 
 const TIMEOUT_MS = 8000;

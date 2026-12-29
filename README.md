@@ -168,6 +168,20 @@ Modes 3 and 4 fetch [`github.com/hc172808/gyds-explorer`](https://github.com/hc1
 
 **Full setup guide (modes, prompts, environment variables, multi-server order, firewall, dashboard connection, troubleshooting): [`INSTALL_MODES_GUIDE.md`](./INSTALL_MODES_GUIDE.md)** (also in `public/docs/INSTALL_MODES_GUIDE.md`).
 
+### Build nodes from the admin/founder dashboard
+
+**Admin → Nodes → Build Nodes from Dashboard** (`NodeBuilder`) lets an admin or founder enter MAIN/FULL enode URLs, optional genesis.json path, RPC exposure setting and build a node directly from the dashboard:
+
+- **gyds-explorer node-setup.sh** engine: builds one role at a time (`main`, `full`, `lite`, `rpc`, `boost`, `validator`) because node-setup.sh supports one node per server. Quick buttons let you build a different role next.
+- **Bundled guardian installers** engine: builds individual legacy roles or `all` local nodes (`bootnode + full + lite`).
+- The same panel saves node/RPC URL lists to `.env` (`GYDS_MAIN_NODE_ENODE`, `GYDS_NODE_ENODES`, `GYDS_FULL_NODE_ENODES`, `GYDS_NODE_RPC_URLS`, `GYDS_GENESIS_RPC_URL`, `GYDS_FULLNODE_RPC_URLS`, `GYDS_LITENODE_RPC_URLS`, `GYDS_RPC_NODE_URLS`, `GYDS_BOOSTNODE_RPC_URLS`, `GYDS_VALIDATOR_RPC_URLS`) and applies them to the running process.
+- **Genesis Time** reads those RPC URLs (plus registered nodes) and reports per-RPC diagnostics if block zero cannot be read. An RPC must return block `#0` for `eth_getBlockByNumber("0x0")` with chain ID `198282`; rebuild old node binaries if they return the tip block instead.
+- The builder requires the dashboard process to be root or have passwordless sudo. If neither is available it fails closed and displays the reason/log output instead of pretending the build ran.
+
+### Auto-updates
+
+`deploy-dashboard.sh` enables production server-side updates (`ENABLE_SERVER_UPDATES=true`, `DASHBOARD_UPDATE_STATE_DIR=/var/lib/gydschain-updates`, `DASHBOARD_APP_DIR=/var/www/gydschain`) and creates the private update state directory outside the app checkout. The same keys are in `.env` and can be edited in **Admin → Server Config**.
+
 ```bash
 # Fresh Ubuntu server (Cloudflare + subdomain):
 SUBDOMAIN=app DOMAIN=netlifegy.com bash public/scripts/setup-server.sh

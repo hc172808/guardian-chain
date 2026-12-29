@@ -57,6 +57,7 @@ import { CaptchaSecuritySettings } from '@/components/admin/CaptchaSecuritySetti
 import { TokenPricingManager } from '@/components/admin/TokenPricingManager';
 import { TokenManager } from '@/components/admin/TokenManager';
 import { NodeInstaller } from '@/components/admin/NodeInstaller';
+import { NodeBuilder } from '@/components/admin/NodeBuilder';
 import { AdminConsole } from '@/components/admin/AdminConsole';
 import { ComponentVisibility } from '@/components/admin/ComponentVisibility';
 import { MainnetPromotion } from '@/components/admin/MainnetPromotion';
@@ -1270,6 +1271,9 @@ const AdminContent = () => {
         </TabsContent>
 
         <TabsContent value="nodes" className="space-y-6">
+          {/* Dashboard node builder (admin/founder) */}
+          <NodeBuilder />
+
           {/* Genesis Network Manager */}
           <GenesisManager />
 

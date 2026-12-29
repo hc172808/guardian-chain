@@ -580,6 +580,17 @@ env_file_set "$ENV_FILE" GYDS_LOCAL_RPC_URL "${GYDS_LOCAL_RPC_URL:-http://127.0.
 env_file_set "$ENV_FILE" GYDS_TESTNET_RPC_URL "${GYDS_TESTNET_RPC_URL:-http://127.0.0.1:8600}"
 env_file_set "$ENV_FILE" GYDS_TESTNET_LOCAL_RPC_URL "${GYDS_TESTNET_LOCAL_RPC_URL:-http://127.0.0.1:8600}"
 
+# Enable the production dashboard update worker and give it a private state dir
+# outside the application checkout.
+UPDATE_STATE_DIR="${DASHBOARD_UPDATE_STATE_DIR:-/var/lib/gydschain-updates}"
+install -d -m 700 "$UPDATE_STATE_DIR" 2>/dev/null || true
+if id -u "$NODE_USER" &>/dev/null; then
+  chown "$NODE_USER:$NODE_USER" "$UPDATE_STATE_DIR" 2>/dev/null || true
+fi
+env_file_set "$ENV_FILE" ENABLE_SERVER_UPDATES "true"
+env_file_set "$ENV_FILE" DASHBOARD_APP_DIR "$APP_DIR"
+env_file_set "$ENV_FILE" DASHBOARD_UPDATE_STATE_DIR "$UPDATE_STATE_DIR"
+
 [[ -n "$ADMIN_WALLET" ]] && env_file_set "$ENV_FILE" ADMIN_WALLET "$ADMIN_WALLET"
 env_file_set "$ENV_FILE" FOUNDER_PASSWORD "$FOUNDER_PASSWORD"
 env_file_set "$ENV_FILE" ADMIN_PASSWORD "$ADMIN_PASSWORD"

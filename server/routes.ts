@@ -16,7 +16,7 @@ import {
   isReservedAddress,
   TOTAL_GENESIS_SUPPLY,
 } from "./reservedWallets";
-import { normalizeNodeRpcUrl, readGenesisSnapshotFromRpc } from "./genesisStatus";
+import { diagnoseGenesisRpc, normalizeNodeRpcUrl, readGenesisSnapshotFromRpc } from "./genesisStatus";
 import { buildRpcIdentityResponse } from "./rpcIdentity";
 import {
   getTokenOperationBalanceDelta,
@@ -41,6 +41,7 @@ import {
   getChainBalance,
   testEndpoints,
   getConfiguredGydsRpcEndpoints,
+  getConfiguredNodeRpcUrls,
   callGydsRpcAtEndpoint,
   callGydsRpcForNetwork,
   normalizeGydsNetwork,
@@ -57,6 +58,7 @@ import { buildRpcEndpointList, checkRpcEndpoint } from "./infrastructureHealth";
 import { buildNodeRpcUrl, isLoopbackNodeHost, normalizeNodeHost, parseNodeRpcTarget, probeNodeRpc, resolveNodeRpcUrl } from "./nodeRpcProbe";
 import { hasAdminRole, hasFounderRole, normalizeRoleNames } from "./roles";
 import { registerDeFiProtocolRoutes } from "./defiProtocol";
+import { registerNodeBuilderRoutes } from "./nodeBuilder";
 import { DEFAULT_FAIL2BAN_JAILS } from "./fail2banPresets";
 import {
   getTokenDeploymentReadiness,
@@ -539,6 +541,7 @@ export function registerRoutes(expressApp: Express) {
   // they are the canonical implementation for swaps, liquidity, farming,
   // vaults, perpetuals, predictions, orders, bridge settlement and launchpad.
   registerDeFiProtocolRoutes(app, requireAuth, requireAdmin);
+  registerNodeBuilderRoutes(app, requireAdmin);
 
   // ── Auth ──────────────────────────────────────────────────────────────────
   app.get("/api/me", async (req, res) => {
@@ -4520,10 +4523,7 @@ export function registerRoutes(expressApp: Express) {
         }
       }
 
-      const configuredRpcs = network === "mainnet"
-        ? getConfiguredGydsRpcEndpoints()
-        : [network === "testnet" ? process.env.GYDS_TESTNET_RPC_URL : process.env.GYDS_DEVNET_RPC_URL]
-          .filter((url): url is string => Boolean(url?.trim()));
+      const configuredRpcs = getConfiguredNodeRpcUrls(network);
       for (const configuredRpc of configuredRpcs) {
         const configuredUrl = normalizeNodeRpcUrl(configuredRpc, null, NETWORK_CFGS[network].ports.rpc);
         if (configuredUrl && !candidates.some((candidate) => candidate.url === configuredUrl)) {
@@ -4531,15 +4531,21 @@ export function registerRoutes(expressApp: Express) {
         }
       }
 
+      const attempts: Array<{ url: string; nodeType: string; error: string }> = [];
       for (const candidate of candidates) {
-        let snapshot = await readGenesisSnapshotFromRpc(candidate.url, chainId, addresses);
-        if (!snapshot && candidate.host && candidate.port) {
+        let diagnosis = await diagnoseGenesisRpc(candidate.url, chainId, addresses);
+        if (!diagnosis.snapshot && candidate.host && candidate.port) {
           const fallbackUrl = nodeRpcLoopbackFallback(candidate.url, candidate.host, candidate.port);
           if (fallbackUrl) {
-            snapshot = await readGenesisSnapshotFromRpc(fallbackUrl, chainId, addresses);
+            const viaLoopback = await diagnoseGenesisRpc(fallbackUrl, chainId, addresses);
+            if (viaLoopback.snapshot) diagnosis = viaLoopback;
+            else if (viaLoopback.error) diagnosis = { snapshot: null, error: `${diagnosis.error ?? "unreachable"}; loopback ${fallbackUrl}: ${viaLoopback.error}` };
           }
         }
-        if (!snapshot) continue;
+        if (!diagnosis.snapshot) {
+          attempts.push({ url: candidate.url, nodeType: candidate.nodeType, error: diagnosis.error ?? "No valid block zero response." });
+          continue;
+        }
         if (candidate.nodeId && !candidate.wasOnline) {
           storage.updateNode(candidate.nodeId, { isOnline: true, lastHeartbeat: new Date() }).catch(() => {});
         }
@@ -4549,7 +4555,8 @@ export function registerRoutes(expressApp: Express) {
           network,
           symbol: NETWORK_CFGS[network].symbol,
           nodeType: candidate.nodeType,
-          ...snapshot,
+          ...diagnosis.snapshot,
+          attempts,
         });
       }
 
@@ -4558,6 +4565,8 @@ export function registerRoutes(expressApp: Express) {
         configured: false,
         network,
         reason: candidates.length ? "genesis-not-confirmed" : "no-online-node",
+        configuredRpcCount: configuredRpcs.length,
+        attempts,
       });
     } catch (error) {
       console.error("[genesis-status] Failed to read approved node info:", error);
@@ -7854,6 +7863,13 @@ export function registerRoutes(expressApp: Express) {
     'GYDS_BOOTSTRAP_NODES',
     'GYDS_NODE_SCRIPTS_URL',
     'GYDS_RPC_URL', 'GYDS_RPC_BACKUP_URLS', 'GYDS_LOCAL_RPC_URL',
+    'GYDS_MAIN_NODE_ENODE', 'GYDS_MAIN_NODE_IP', 'GYDS_NODE_ENODES',
+    'GYDS_FULL_NODE_ENODES', 'GYDS_FULL_NODE_IPS', 'GYDS_GENESIS_FILE',
+    'GYDS_GENESIS_RPC_URL', 'GYDS_MAIN_NODE_RPC_URL', 'GYDS_NODE_RPC_URLS',
+    'GYDS_FULLNODE_RPC_URLS', 'GYDS_LITENODE_RPC_URLS', 'GYDS_RPC_NODE_URLS',
+    'GYDS_BOOSTNODE_RPC_URLS', 'GYDS_VALIDATOR_RPC_URLS',
+    'GYDS_DEFI_CUSTODY_ADDRESS', 'GYDS_VAULT_CONTRACTS',
+    'ENABLE_SERVER_UPDATES', 'DASHBOARD_UPDATE_STATE_DIR', 'DASHBOARD_APP_DIR',
     'GYDS_SWAP_WGYDS_ADDRESS', 'GYDS_SWAP_FACTORY_ADDRESS',
     'GYDS_SWAP_ROUTER_ADDRESS', 'GYDS_SWAP_FARM_ADDRESS',
     'GYDS_USDT_TOKEN_ADDRESS', 'GYDS_GYD_TOKEN_ADDRESS',
@@ -7867,6 +7883,7 @@ export function registerRoutes(expressApp: Express) {
     'WHATSAPP_TOKEN',
     'TREASURY_PRIVATE_KEY',
     'BRIDGE_RELAYER_WEBHOOK_SECRET',
+    'BRIDGE_RELAYER_SECRET',
   ];
   const SERVER_CONFIG_ALL = [...SERVER_CONFIG_READABLE, ...SERVER_CONFIG_SECRET];
 
@@ -7995,6 +8012,15 @@ export function registerRoutes(expressApp: Express) {
       if (toSave['GYDS_RPC_URL'])         gydsConf['GYDS_RPC_URL'] = toSave['GYDS_RPC_URL'];
       if (toSave['GYDS_RPC_BACKUP_URLS']) gydsConf['GYDS_RPC_BACKUP_URLS'] = toSave['GYDS_RPC_BACKUP_URLS'];
       if (toSave['GYDS_LOCAL_RPC_URL'])   gydsConf['GYDS_LOCAL_RPC_URL'] = toSave['GYDS_LOCAL_RPC_URL'];
+      for (const nodeKey of [
+        'GYDS_MAIN_NODE_ENODE', 'GYDS_MAIN_NODE_IP', 'GYDS_NODE_ENODES',
+        'GYDS_FULL_NODE_ENODES', 'GYDS_FULL_NODE_IPS', 'GYDS_GENESIS_FILE',
+        'GYDS_GENESIS_RPC_URL', 'GYDS_MAIN_NODE_RPC_URL', 'GYDS_NODE_RPC_URLS',
+        'GYDS_FULLNODE_RPC_URLS', 'GYDS_LITENODE_RPC_URLS', 'GYDS_RPC_NODE_URLS',
+        'GYDS_BOOSTNODE_RPC_URLS', 'GYDS_VALIDATOR_RPC_URLS',
+      ] as const) {
+        if (toSave[nodeKey]) gydsConf[nodeKey] = toSave[nodeKey];
+      }
       if (toSave['DISCORD_WEBHOOK_URL'])  gydsConf['DISCORD_WEBHOOK_URL'] = toSave['DISCORD_WEBHOOK_URL'];
       if (toSave['BRIDGE_RELAYER_WEBHOOK_URL']) gydsConf['BRIDGE_RELAYER_WEBHOOK_URL'] = toSave['BRIDGE_RELAYER_WEBHOOK_URL'];
       if (toSave['BRIDGE_RELAYER_WEBHOOK_SECRET']) gydsConf['BRIDGE_RELAYER_WEBHOOK_SECRET'] = toSave['BRIDGE_RELAYER_WEBHOOK_SECRET'];
