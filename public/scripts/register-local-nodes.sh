@@ -115,14 +115,14 @@ user_lite_active() {
 }
 
 register_node() {
-  local node_type="$1" rpc_port="$2" active="$3"
+  local node_type="$1" rpc_port="$2" active="$3" node_network="${4:-$NETWORK}"
   if ! psql "$DB_URL" -X -q -v ON_ERROR_STOP=1 \
       -v owner_id="$OWNER_ID" \
       -v node_type="$node_type" \
       -v node_ip="$IP_ADDRESS" \
       -v node_hostname="$HOSTNAME_VALUE" \
       -v rpc_port="$rpc_port" \
-      -v network="$NETWORK" \
+      -v network="$node_network" \
       -v is_online="$active" <<'SQL' >/dev/null 2>&1
 WITH existing AS (
   SELECT id
@@ -161,10 +161,39 @@ SQL
   fi
   REGISTERED_COUNT=$((REGISTERED_COUNT + 1))
   if [[ "$active" == "true" ]]; then
-    log "${node_type}: running and visible in the dashboard (${NETWORK})."
+    log "${node_type}: running and visible in the dashboard (${node_network})."
   else
     log "${node_type}: installed but not active; visible as offline in the dashboard."
   fi
+}
+
+# gyds-explorer node-setup.sh installs a single service named gyds-node
+# (gyds-node-testnet on testnet), with NODE_TYPE and RPC_PORT in its node.env.
+register_node_setup_service() {
+  local service="$1" env_file="$2" default_port="$3"
+  local unit="${SYSTEMD_UNIT_DIR}/${service}.service"
+  [[ -f "$unit" ]] || return 0
+  local raw_type mapped rpc_port active=false net_env node_network
+  raw_type="$(read_env_value "$env_file" NODE_TYPE)"
+  case "${raw_type,,}" in
+    main|genesis) mapped="genesis" ;;
+    full) mapped="fullnode" ;;
+    lite) mapped="litenode" ;;
+    rpc) mapped="rpcnode" ;;
+    boost) mapped="boostnode" ;;
+    validator) mapped="validatornode" ;;
+    *) return 0 ;;
+  esac
+  rpc_port="$(read_env_value "$env_file" RPC_PORT)"
+  [[ -n "$rpc_port" ]] || rpc_port="$default_port"
+  net_env="$(read_env_value "$env_file" NETWORK_ENV)"
+  case "${net_env,,}" in
+    testnet) node_network="testnet" ;;
+    mainnet) node_network="mainnet" ;;
+    *) node_network="$NETWORK" ;;
+  esac
+  if service_active "$service"; then active=true; fi
+  register_node "$mapped" "$rpc_port" "$active" "$node_network"
 }
 
 service_rpc_port() {
@@ -184,6 +213,9 @@ register_system_service() {
   if service_active "$service"; then active=true; fi
   register_node "$node_type" "$port" "$active"
 }
+
+register_node_setup_service "gyds-node" "/etc/gyds/node.env" "8545"
+register_node_setup_service "gyds-node-testnet" "/etc/gyds-testnet/node.env" "9545"
 
 register_system_service "fullnode" "gyds-fullnode" "8545"
 register_system_service "rpcnode" "gyds-rpcnode" "8547"

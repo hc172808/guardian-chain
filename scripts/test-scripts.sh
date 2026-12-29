@@ -232,13 +232,27 @@ if command -v python3 >/dev/null 2>&1; then
   else
     fail "Independent node installation failure regression"
   fi
+  if python3 "$SCRIPT_DIR/test-install-node-setup.py"; then
+    pass "gyds-explorer node-setup installer wrapper regression"
+  else
+    fail "gyds-explorer node-setup installer wrapper regression"
+  fi
 else
   warn "Python 3 unavailable; skipping isolated installer and node-registration checks"
 fi
 check_contains "$REPO_ROOT/install.sh" "does not deploy the dashboard" "requirements-only warning"
 check_contains "$REPO_ROOT/install.sh" "dashboard has NOT been deployed" "requirements-only completion notice"
 check_contains "$REPO_ROOT/install.sh" "cannot complete the dashboard installation" "dashboard install failure is not masked"
-check_contains "$REPO_ROOT/install.sh" "Some node roles were skipped or failed" "partial node installation is reported accurately"
+check_contains "$REPO_ROOT/install.sh" "run_node_setup \"genesis\"" "mode 4 installs MAIN node with node-setup.sh"
+check_contains "$REPO_ROOT/install.sh" "install-node-setup.sh" "modes 3 and 4 call the gyds-explorer node-setup wrapper"
+check_contains "$REPO_ROOT/install.sh" "https://github.com/hc172808/gyds-explorer.git" "installer uses gyds-explorer node-setup source"
+check_contains "$REPO_ROOT/public/scripts/install-node-setup.sh" "NODE_SETUP_TYPE=\"main\"" "node setup wrapper maps genesis to NODE_SETUP_TYPE=main"
+check_contains "$REPO_ROOT/public/scripts/install-node-setup.sh" "git clone --quiet --depth 1" "node setup wrapper clones gyds-explorer"
+check_contains "$REPO_ROOT/public/scripts/install-node-setup.sh" "GYDS_MAIN_NODE_IP" "node setup wrapper supports non-interactive MAIN IP"
+check_contains "$REPO_ROOT/public/scripts/register-local-nodes.sh" "register_node_setup_service" "dashboard registers gyds-node node-setup services"
+check_contains "$REPO_ROOT/INSTALL_MODES_GUIDE.md" "one node per server" "full mode guide explains one node per server"
+check_contains "$REPO_ROOT/INSTALL_MODES_GUIDE.md" "Mode 4 — full stack" "full mode guide covers mode 4"
+check_contains "$REPO_ROOT/INSTALL_MODES_GUIDE.md" "GYDS_FULL_NODE_IPS" "full mode guide documents lite node settings"
 check_contains "$REPO_ROOT/public/scripts/apt-helpers.sh" "apt_update_safe" "shared apt repository repair helper"
 check_contains "$REPO_ROOT/public/scripts/apt-helpers.sh" "apt_key_install" "world-readable apt key installation helper"
 check_contains "$REPO_ROOT/public/scripts/node-network.sh" "apt-helpers.sh" "node installers load shared apt helpers"

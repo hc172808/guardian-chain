@@ -99,6 +99,8 @@ Change this after first login.
 
 ### Remote nodes with `gyds-explorer` `node-setup.sh` (optional for localhost)
 
+> `install.sh` modes 3 and 4 use `gyds-explorer` `node-setup.sh` directly on the server; see [`INSTALL_MODES_GUIDE.md`](./INSTALL_MODES_GUIDE.md). The Admin → Node Installer below can still generate commands for remote hosts.
+
 - Set **Node scripts source** (or `GYDS_NODE_SCRIPTS_URL`) to `hc172808/gyds-explorer` and choose **Remote server** in Admin → Node Installer. The generated command runs `node-setup.sh` with `NODE_TYPE=main|full|lite|rpc|boost|validator` from your repository.
 - For the dashboard to probe a remote node, keep **Expose RPC publicly for dashboard monitoring** on (adds `PUBLIC_RPC=yes`, opening RPC 8545 / WS 8546 in UFW). Also allow 8545/8546 in the cloud provider firewall. `node-setup.sh` keeps main/genesis and validator RPC on `127.0.0.1` only.
 - After the node is running, use **Admin → Nodes → Add Node by URL** with `http://SERVER_IP:8545` (or its HTTPS proxy URL). Remote registration defaults to RPC port 8545 when `node-setup.sh` is selected.
@@ -149,6 +151,22 @@ public/docker/      — Docker files + Compose configs
 ```
 
 ## Deployment
+
+### Installer modes (`install.sh`)
+
+Run `sudo bash install.sh` for the interactive menu, or use flags:
+
+| Mode | What it installs |
+|---|---|
+| `1` / `--requirements` | System packages only |
+| `2` / `--dashboard` | Requirements + dashboard/API/database |
+| `3a`–`3f` / `--fullnode --litenode --validator --rpc --boost --genesis` | ONE node on this server via `gyds-explorer` `node-setup.sh` |
+| `4` / `--all` | Requirements + dashboard + MAIN node via `gyds-explorer` `node-setup.sh` |
+| `5` / `--redeploy` | Update an existing dashboard installation |
+
+Modes 3 and 4 fetch [`github.com/hc172808/gyds-explorer`](https://github.com/hc172808/gyds-explorer) `node-setup.sh` and map roles as `full`, `lite`, `validator`, `rpc`, `boost`, and `main` (genesis). `node-setup.sh` sets up **one node per server**; install additional full/lite/rpc/boost/validator nodes on separate servers with mode 3.
+
+**Full setup guide (modes, prompts, environment variables, multi-server order, firewall, dashboard connection, troubleshooting): [`INSTALL_MODES_GUIDE.md`](./INSTALL_MODES_GUIDE.md)** (also in `public/docs/INSTALL_MODES_GUIDE.md`).
 
 ```bash
 # Fresh Ubuntu server (Cloudflare + subdomain):
