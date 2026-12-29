@@ -55,13 +55,13 @@ export const OrderBook = () => {
   const { toast } = useToast();
 
   const [pair, setPair] = useState('GYDS/USDT');
-  const [midPrice, setMidPrice] = useState(0.0000001);
-  const [stats, setStats] = useState({ change: 0, volume: '0' });
+  const [midPrice, setMidPrice] = useState<number | null>(null);
+  const [stats, setStats] = useState<{ change: number | null; volume: string }>({ change: null, volume: '—' });
   const [asks, setAsks] = useState<BookLevel[]>([]);
   const [bids, setBids] = useState<BookLevel[]>([]);
   const [side, setSide] = useState<OrderSide>('buy');
   const [type, setType] = useState<OrderType>('limit');
-  const [price, setPrice] = useState('0.0000001');
+  const [price, setPrice] = useState('');
   const [amount, setAmount] = useState('');
   const [stopPrice, setStopPrice] = useState('');
   const [placing, setPlacing] = useState(false);
@@ -71,25 +71,43 @@ export const OrderBook = () => {
 
   const fetchPrice = useCallback(async () => {
     try {
-      const res = await fetch('/api/token-price');
-      if (res.ok) {
-        const data = await res.json();
-        const mainSymbol = pair.split('/')[0];
-        const newPrice = data[mainSymbol] || 0.0000001;
-        setMidPrice(newPrice);
-        setPrice(newPrice.toString());
+      const res = await fetch('/api/defi/prices', { cache: 'no-store' });
+      if (!res.ok) {
+        setMidPrice(null);
+        return;
       }
-    } catch (e) { console.error("Price fetch failed", e); }
+      const data = await res.json();
+      const prices = data?.prices ?? {};
+      const [base, quote] = pair.split('/');
+      const basePrice = Number(prices[`${base}/USD`]);
+      const quotePrice = quote === 'USD' ? 1 : Number(prices[`${quote}/USD`] ?? prices[`${base}/${quote}`]);
+      const newPrice = Number.isFinite(basePrice) && Number.isFinite(quotePrice) && quotePrice > 0
+        ? basePrice / quotePrice
+        : Number(prices[pair]);
+      if (Number.isFinite(newPrice) && newPrice > 0) {
+        setMidPrice(newPrice);
+        setPrice((current) => current || newPrice.toString());
+      } else {
+        setMidPrice(null);
+      }
+    } catch (e) {
+      console.error('[orderbook] Price fetch failed', e);
+      setMidPrice(null);
+    }
   }, [pair]);
 
   const fetchStats = useCallback(async () => {
     try {
       const res = await fetch('/api/network-stats');
-      if (res.ok) {
-        const data = await res.json();
-        setStats({ change: 2.45, volume: data.volume24h || '1.2M' });
+      if (!res.ok) {
+        setStats({ change: null, volume: '—' });
+        return;
       }
-    } catch (e) { setStats({ change: 0, volume: 'N/A' }); }
+      const data = await res.json();
+      setStats({ change: null, volume: data.volume24h ?? '—' });
+    } catch {
+      setStats({ change: null, volume: '—' });
+    }
   }, []);
 
   useEffect(() => {
@@ -156,7 +174,9 @@ export const OrderBook = () => {
     finally { setPlacing(false); }
   };
 
-  const fmtPrice = (p: number) => p.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 8 });
+  const fmtPrice = (p: number | null) => p === null || !Number.isFinite(p)
+    ? '—'
+    : p.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 8 });
 
   return (
     <div className="space-y-4">
@@ -176,9 +196,13 @@ export const OrderBook = () => {
           <div className="h-8 w-px bg-border/50 hidden sm:block" />
           <div>
             <div className="text-2xl font-mono font-bold text-primary">${fmtPrice(midPrice)}</div>
-            <div className={cn("text-xs font-medium flex items-center gap-1", stats.change >= 0 ? "text-emerald-400" : "text-red-400")}>
-              {stats.change >= 0 ? <ArrowUp className="h-3 w-3" /> : <ArrowDown className="h-3 w-3" />}
-              {Math.abs(stats.change)}% (24h)
+            <div className={cn("text-xs font-medium flex items-center gap-1", stats.change === null ? "text-muted-foreground" : stats.change >= 0 ? "text-emerald-400" : "text-red-400")}>
+              {stats.change === null ? '24h change unavailable' : (
+                <>
+                  {stats.change >= 0 ? <ArrowUp className="h-3 w-3" /> : <ArrowDown className="h-3 w-3" />}
+                  {Math.abs(stats.change)}% (24h)
+                </>
+              )}
             </div>
           </div>
         </div>
@@ -188,8 +212,8 @@ export const OrderBook = () => {
             <div className="font-mono font-semibold">${stats.volume}</div>
           </div>
           <div className="hidden lg:block">
-            <div className="text-xs text-muted-foreground uppercase flex items-center gap-1"><BarChart3 className="h-3 w-3" /> Market Cap</div>
-            <div className="font-mono font-semibold">$240.5M</div>
+            <div className="text-xs text-muted-foreground uppercase flex items-center gap-1"><BarChart3 className="h-3 w-3" /> Oracle Price</div>
+            <div className="font-mono font-semibold">{midPrice === null ? 'Unavailable' : 'Live'}</div>
           </div>
         </div>
       </GlassCard>

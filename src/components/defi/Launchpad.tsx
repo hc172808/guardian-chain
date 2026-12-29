@@ -11,7 +11,6 @@ import {
 } from '@/components/ui/select';
 import { Rocket, Search, Filter, ArrowUpDown, ArrowRight, Plus, TrendingUp } from 'lucide-react';
 import { cn } from '@/lib/utils';
-import { supabase } from '@/integrations/supabase/client';
 import { CreateLaunch } from './CreateLaunch';
 import { ContributeModal } from './ContributeModal';
 
@@ -50,21 +49,21 @@ export const Launchpad = () => {
 
   const loadLaunches = async () => {
     setLoading(true);
-    const { data } = await supabase
-      .from('token_launches')
-      .select('id, name, symbol, status, raised_amount, target_raise, participants, ends_at, starts_at, is_premier, logo_url, bonding_curve_type, initial_price, bonding_curve_steepness')
-      .order('created_at', { ascending: false });
-    if (data) setLaunches(data);
-    setLoading(false);
+    try {
+      const res = await fetch('/api/token-launches', { credentials: 'include', cache: 'no-store' });
+      const data = res.ok ? await res.json() : [];
+      setLaunches(Array.isArray(data) ? data : []);
+    } catch {
+      setLaunches([]);
+    } finally {
+      setLoading(false);
+    }
   };
 
   useEffect(() => {
     loadLaunches();
-    const channel = supabase
-      .channel('launches')
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'token_launches' }, () => loadLaunches())
-      .subscribe();
-    return () => { supabase.removeChannel(channel); };
+    const refresh = window.setInterval(loadLaunches, 30000);
+    return () => window.clearInterval(refresh);
   }, []);
 
   if (showCreate) return <CreateLaunch onBack={() => { setShowCreate(false); loadLaunches(); }} />;
@@ -77,8 +76,7 @@ export const Launchpad = () => {
       <div className="flex items-center justify-between">
         <h1 className="text-3xl font-bold italic">Wavebreak</h1>
         <div className="flex items-center gap-2">
-          <Button variant="ghost" size="icon"><Search className="h-5 w-5" /></Button>
-          <Button variant="outline" size="icon" className="border-amber-500/50 text-amber-500" onClick={() => setShowCreate(true)}>
+          <Button variant="outline" size="icon" className="border-amber-500/50 text-amber-500" onClick={() => setShowCreate(true)} aria-label="Submit a token launch">
             <Rocket className="h-5 w-5" />
           </Button>
         </div>
@@ -91,7 +89,9 @@ export const Launchpad = () => {
           In addition to our permissionless launchpad, projects can do a Premier Launch:
           receive white-glove launch support, build a custom bonding curve, and hit your target.
         </p>
-        <Button variant="link" className="text-amber-500 p-0 h-auto gap-1">Apply Now <ArrowRight className="h-4 w-4" /></Button>
+        <p className="text-xs text-muted-foreground">
+          Premier launches are reviewed manually. Submit a launch below and an administrator will follow up.
+        </p>
       </div>
 
       <Button className="w-full gap-2 bg-amber-600/80 hover:bg-amber-600 text-foreground" onClick={() => setShowCreate(true)}>

@@ -38,7 +38,7 @@ export const CreatePool = ({ onBack }: CreatePoolProps) => {
     symbol: 'GYDS',
     name: 'GYDS Native Coin',
     address: NATIVE_GYDS_ADDRESS,
-    price: 0.0000001,
+    price: 0,
     source: 'native',
   }]);
   const [dexConfig, setDexConfig] = useState<{ chainId: number; addresses: Record<string, string> } | null>(null);

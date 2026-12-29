@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
@@ -33,8 +33,29 @@ export const CrossChainBridge = () => {
   const { enabledChains, loading: networksLoading } = useBridgeNetworks();
   const [sourceChain, setSourceChain] = useState(EXTERNAL_CHAINS[0]);
   const [amount, setAmount] = useState('');
+  const [sourceTxHash, setSourceTxHash] = useState('');
+  const [gydsPrice, setGydsPrice] = useState(0);
   const [bridgeStatus, setBridgeStatus] = useState<BridgeStatus>({ stage: 'idle', message: '' });
   const [showHistory, setShowHistory] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    const loadPrice = async () => {
+      try {
+        const res = await fetch('/api/defi/prices', { cache: 'no-store' });
+        if (!res.ok) return;
+        const data = await res.json();
+        const price = Number(data?.prices?.['GYDS/USD']);
+        if (active && Number.isFinite(price) && price > 0) setGydsPrice(price);
+        else if (active) setGydsPrice(0);
+      } catch {
+        if (active) setGydsPrice(0);
+      }
+    };
+    loadPrice();
+    const timer = window.setInterval(loadPrice, 60000);
+    return () => { active = false; window.clearInterval(timer); };
+  }, []);
 
   const { user } = useAuth();
   const { address, isConnected } = useWalletConnect();
@@ -49,8 +70,7 @@ export const CrossChainBridge = () => {
   const sourceUsdValue = parseFloat(amount || '0') * currentPrice;
   const bridgeFeeUsd = sourceUsdValue * activeSource.bridgeFee;
   const netUsdValue = sourceUsdValue - bridgeFeeUsd;
-  const gydsPrice = 0.0000001;
-  const receivedGyds = netUsdValue / gydsPrice;
+  const receivedGyds = gydsPrice > 0 && netUsdValue > 0 ? netUsdValue / gydsPrice : 0;
 
   // Auto-select chain based on detected network
   const handleChainChange = (chainId: string) => {
@@ -141,6 +161,14 @@ export const CrossChainBridge = () => {
       toast({ title: 'Invalid Amount', description: 'Please enter a valid amount.', variant: 'destructive' });
       return;
     }
+    if (!/^0x[a-fA-F0-9]{64}$/.test(sourceTxHash.trim())) {
+      toast({ title: 'Source deposit proof required', description: 'Send the source-chain deposit first and paste its 0x transaction hash.', variant: 'destructive' });
+      return;
+    }
+    if (!(gydsPrice > 0)) {
+      toast({ title: 'Live GYDS price unavailable', description: 'The bridge quote is disabled until a fresh GYDS/USD oracle price is available.', variant: 'destructive' });
+      return;
+    }
 
     // ── REAL on-chain check: require the required source coin in the user's wallet ──
     setBridgeStatus({ stage: 'confirming', message: `Verifying you own ${amountNum} ${sourceChain.symbol} on ${sourceChain.name}...` });
@@ -167,6 +195,7 @@ export const CrossChainBridge = () => {
         fee: amountNum * sourceChain.bridgeFee,
         sourceAddress: verify.sourceAddress,
         destinationAddress: address,
+        sourceTxHash: sourceTxHash.trim(),
       });
       const requestId = String(transfer?.id ?? '');
 
@@ -182,6 +211,7 @@ export const CrossChainBridge = () => {
       });
 
       setAmount('');
+      setSourceTxHash('');
       setTimeout(() => setBridgeStatus({ stage: 'idle', message: '' }), 5000);
     } catch (err: any) {
       setBridgeStatus({ stage: 'error', message: err.message || 'Bridge failed' });
@@ -364,6 +394,21 @@ export const CrossChainBridge = () => {
         onSelectChain={handleChainChange}
         selectedChainId={sourceChain.id}
       />
+
+      <div className="rounded-xl border border-border/50 bg-card/50 p-4 space-y-2">
+        <label className="text-sm text-muted-foreground" htmlFor="bridge-source-tx">Source-chain deposit transaction hash</label>
+        <Input
+          id="bridge-source-tx"
+          value={sourceTxHash}
+          onChange={(e) => setSourceTxHash(e.target.value)}
+          placeholder="0x… confirmed source-chain deposit transaction"
+          className="font-mono text-xs"
+          disabled={isProcessing}
+        />
+        <p className="text-[11px] text-muted-foreground">
+          Send {amount || '0'} {activeSource.symbol} on {activeSource.name} first, then paste the confirmed transaction hash here. The relayer verifies the proof and confirmations before any GYDS is released.
+        </p>
+      </div>
 
       {/* Bridge Status */}
       {bridgeStatus.stage !== 'idle' && (

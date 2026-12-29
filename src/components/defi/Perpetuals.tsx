@@ -91,8 +91,8 @@ export const Perpetuals = () => {
   const liquidationPrice = useMemo(() => {
     if (!market) return 0;
     return side === 'long'
-      ? market.price * (1 - 1 / leverage * 0.9)
-      : market.price * (1 + 1 / leverage * 0.9);
+      ? market.price * (1 - 0.95 / leverage)
+      : market.price * (1 + 0.95 / leverage);
   }, [market, side, leverage]);
 
   const fee = notionalValue * 0.001;

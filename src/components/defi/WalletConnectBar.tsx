@@ -5,7 +5,6 @@ import { useWalletConnect } from '@/hooks/useWalletConnect';
 import { useAuth } from '@/contexts/AuthContext';
 import { useToast } from '@/hooks/use-toast';
 import { Badge } from '@/components/ui/badge';
-import { supabase } from '@/integrations/supabase/client';
 import { getUserAddresses, computeUserBalances } from '@/lib/balances';
 
 export const WalletConnectBar = () => {
@@ -26,14 +25,8 @@ export const WalletConnectBar = () => {
     };
 
     loadBalances();
-
-    const channel = supabase
-      .channel('wallet-bar-balances')
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'transactions' }, () => loadBalances())
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'token_operations' }, () => loadBalances())
-      .subscribe();
-
-    return () => { supabase.removeChannel(channel); };
+    const refresh = window.setInterval(loadBalances, 20000);
+    return () => window.clearInterval(refresh);
   }, [user, isConnected, address]);
 
   const copyAddress = () => {

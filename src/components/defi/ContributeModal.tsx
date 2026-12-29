@@ -6,7 +6,6 @@ import { Badge } from '@/components/ui/badge';
 import { ArrowLeft, Wallet, Loader2, TrendingUp } from 'lucide-react';
 import { useAuth } from '@/contexts/AuthContext';
 import { useWalletConnect } from '@/hooks/useWalletConnect';
-import { supabase } from '@/integrations/supabase/client';
 import { useToast } from '@/hooks/use-toast';
 
 interface Launch {
@@ -61,11 +60,26 @@ export const ContributeModal = ({ launch, onBack }: ContributeModalProps) => {
     }
     if (gydsAmount <= 0) return;
 
-    toast({
-      title: 'Launch contribution unavailable',
-      description: 'This launch has no deployed contribution contract. No funds were moved.',
-      variant: 'destructive',
-    });
+    setIsSubmitting(true);
+    try {
+      const res = await fetch(`/api/token-launches/${encodeURIComponent(launch.id)}/contribute`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ amount: gydsAmount, walletAddress: address }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || 'Contribution could not be escrowed.');
+      toast({
+        title: 'Contribution escrowed',
+        description: `${gydsAmount.toLocaleString()} GYDS reserved for ${launch.symbol}.`,
+      });
+      onBack();
+    } catch (error: any) {
+      toast({ title: 'Contribution failed', description: error.message, variant: 'destructive' });
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   return (
