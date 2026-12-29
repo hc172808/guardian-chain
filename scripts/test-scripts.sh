@@ -278,6 +278,15 @@ check_contains "$REPO_ROOT/src/components/admin/NodeInstaller.tsx" "switch-use-n
 check_contains "$REPO_ROOT/src/pages/Admin.tsx" "addNodeVpnIp" "Add Node by URL has an optional VPN IP field"
 check_no_pattern "$REPO_ROOT/src/pages/Admin.tsx" '10\.0\.0\.\${' "no auto-assigned VPN IPs in node list"
 check_contains "$REPO_ROOT/server/startup-migrate.ts" "node_installations ADD COLUMN IF NOT EXISTS vpn_ip" "explicit node vpn_ip migration"
+check_contains "$REPO_ROOT/server/defiProtocol.ts" "registerDeFiProtocolRoutes" "real DeFi protocol routes are registered"
+check_contains "$REPO_ROOT/server/defiProtocol.ts" "pending_source_proof" "bridge requires source proof before settlement"
+check_contains "$REPO_ROOT/server/defiProtocol.ts" "matchOrderBook" "order matching engine uses price-time fills"
+check_contains "$REPO_ROOT/server/privilegedWallets.ts" "0xbeeb0034a7a0019fe12aa36025082d072ebd4a34" "configured admin wallet is privileged"
+if grep -rq "supabase" "$REPO_ROOT/src/components/defi" --include='*.tsx' --include='*.ts'; then
+  fail "DeFi components must use Express APIs instead of direct Supabase access"
+else
+  [[ "$VERBOSE" == "true" ]] && pass "DeFi components do not use Supabase directly"
+fi
 check_no_pattern "$REPO_ROOT/server/routes.ts" "nextOctet" "WireGuard sync never auto-allocates VPN IPs"
 check_contains "$REPO_ROOT/public/scripts/register-local-nodes.sh" "GYDS_RPC_PORT" "local node registration reads configured RPC ports"
 check_contains "$REPO_ROOT/public/scripts/install-all-nodes.sh" "Skipping bootnode" "unsupported bootnode skipped during all-nodes install"

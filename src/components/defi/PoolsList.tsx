@@ -12,7 +12,6 @@ import {
 } from '@/components/ui/dropdown-menu';
 import { Plus, Search, Filter, MoreHorizontal, Droplets, ArrowLeftRight, BarChart3, Loader2, Calculator } from 'lucide-react';
 import { ImpermanentLossCalc } from './ImpermanentLossCalc';
-import { supabase } from '@/integrations/supabase/client';
 import { CreatePool } from './CreatePool';
 import { useToast } from '@/hooks/use-toast';
 import { useAuth } from '@/contexts/AuthContext';
@@ -67,15 +66,12 @@ export const PoolsList = () => {
   const loadPools = async () => {
     setLoading(true);
     try {
-      const [{ data, error }, dexConfig] = await Promise.all([
-        supabase
-          .from('liquidity_pools')
-          .select('id, token_a_symbol, token_b_symbol, token_a_address, token_b_address, fee_tier, tvl, volume_24h, fees_24h, apr')
-          .eq('is_active', true)
-          .order('tvl', { ascending: false }),
+      const [poolsRes, dexConfig] = await Promise.all([
+        fetch('/api/liquidity-pools', { credentials: 'include', cache: 'no-store' }),
         api.get('/api/dex/config'),
       ]);
-      if (error) throw new Error(error.message);
+      if (!poolsRes.ok) throw new Error(`Pool request failed (${poolsRes.status})`);
+      const data = await poolsRes.json();
       applyRuntimeContractAddresses(dexConfig.addresses ?? {});
       const rows: Pool[] = Array.isArray(data) ? data.map((pool: Pool) => ({
         ...pool,
@@ -142,12 +138,8 @@ export const PoolsList = () => {
 
   useEffect(() => {
     loadPools();
-    const channel = supabase
-      .channel('pools')
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'liquidity_pools' }, () => loadPools())
-      .subscribe();
     const refresh = window.setInterval(() => void loadPools(), 30_000);
-    return () => { supabase.removeChannel(channel); window.clearInterval(refresh); };
+    return () => window.clearInterval(refresh);
   }, []);
 
   if (showCreate) return <CreatePool onBack={() => { setShowCreate(false); loadPools(); }} />;

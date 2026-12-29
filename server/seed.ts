@@ -5,14 +5,13 @@ import { getBootstrapPasswordError } from "./bootstrapPasswords";
 import { DEFAULT_FAIL2BAN_JAILS } from "./fail2banPresets";
 
 
-// ─── Founder wallet ────────────────────────────────────────────────────────────
-// This address is granted admin + founder roles on every startup.
-// Ownership is cryptographically verified at login (nonce + signature), so only
-// the holder of the private key can actually authenticate as admin/founder.
-// Override with FOUNDER_WALLET_ADDRESS env var if the key is rotated.
-const FOUNDER_WALLET = (
-  process.env.FOUNDER_WALLET_ADDRESS ?? process.env.FOUNDER_WALLET ?? "0x6422d12bfaddee5142bfad21b3006a74d09017b1"
-).toLowerCase();
+// ─── Privileged wallets ────────────────────────────────────────────────────────
+// The founder wallet is granted admin + founder roles on every startup. The
+// configured admin wallet (ADMIN_WALLET / GYDS_ADMIN_WALLET) is granted admin.
+// Ownership is cryptographically verified at login (nonce + signature).
+import { getFounderWalletAddress, getAdminWalletAddresses, getRolesForWallet } from "./privilegedWallets";
+
+const FOUNDER_WALLET = getFounderWalletAddress();
 
 // ─── helpers ─────────────────────────────────────────────────────────────────
 
@@ -44,6 +43,19 @@ export async function seedFounder() {
       console.log("[seed] Ensured admin/founder on wallet account:", walletRow.rows[0].id);
     } else {
       console.log("[seed] No wallet account for founder — connect wallet to claim admin.");
+    }
+
+    for (const adminWallet of getAdminWalletAddresses()) {
+      const adminWalletRow = await pool.query(
+        `SELECT id FROM users WHERE LOWER(wallet_address) = $1 LIMIT 1`,
+        [adminWallet],
+      );
+      if (adminWalletRow.rows.length > 0) {
+        await grantRoles(adminWalletRow.rows[0].id, getRolesForWallet(adminWallet));
+        console.log("[seed] Ensured admin on configured admin wallet account:", adminWalletRow.rows[0].id);
+      } else {
+        console.log("[seed] No wallet account for configured admin wallet — connect wallet to claim admin.");
+      }
     }
 
     const accountResult = await pool.query(

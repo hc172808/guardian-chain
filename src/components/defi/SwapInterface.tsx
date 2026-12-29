@@ -6,7 +6,6 @@ import { RefreshCw, ArrowUpDown, Settings2, Wallet, ExternalLink, Copy, Loader2,
 import { cn } from '@/lib/utils';
 import { useWalletConnect } from '@/hooks/useWalletConnect';
 import { useAuth } from '@/contexts/AuthContext';
-import { supabase } from '@/integrations/supabase/client';
 import { useToast } from '@/hooks/use-toast';
 import { RecentSwaps } from './RecentSwaps';
 import { CrossChainBridge } from './CrossChainBridge';
@@ -53,7 +52,7 @@ const ZERO_ADDRESS = NATIVE_GYDS_ADDRESS;
 
 // GYD and USDT are included only after real ERC-20 addresses are configured.
 const NATIVE_TOKENS: Token[] = [
-  { symbol: 'GYDS', name: 'GYDS Native Coin', balance: 0, price: 0.0000001, address: ZERO_ADDRESS, logo: '/gyds-coin.jpg' },
+  { symbol: 'GYDS', name: 'GYDS Native Coin', balance: 0, price: 0, address: ZERO_ADDRESS, logo: '/gyds-coin.jpg' },
 ];
 
 const SELECT_TOKEN: Token = {
@@ -218,7 +217,9 @@ export const SwapInterface = () => {
             fetch('/api/config/gyd_logo', { credentials: 'include' }).then(r => r.ok ? r.json() : null),
             fetch('/api/config/gusd_logo', { credentials: 'include' }).then(r => r.ok ? r.json() : null),
           ]),
-          supabase.from('token_price').select('price').limit(1).single(),
+          fetch('/api/token-price', { credentials: 'include', cache: 'no-store' })
+            .then(r => r.ok ? r.json() : null)
+            .catch(() => null),
           loadDeFiTokenCatalog({ chainId: dexChainId, addresses: dexAddresses }),
         ]);
         const [gydsLogoRes, gydLogoRes, gusdLogoRes] = logoResponses;
@@ -227,7 +228,7 @@ export const SwapInterface = () => {
         const gydsLogo = logoValue(gydsLogoRes, '/gyds-coin.jpg');
         const gydLogo = logoValue(gydLogoRes, '/gyd-coin.png');
         const gusdLogo = logoValue(gusdLogoRes, '/gusd-coin.png');
-        const gydsPrice = Number(priceResponse.data?.price) || 0.0000001;
+        const gydsPrice = Number(priceResponse?.price) || 0;
 
         const merged: Token[] = await Promise.all(catalog.map(async asset => ({
           symbol: asset.symbol,
@@ -303,9 +304,7 @@ export const SwapInterface = () => {
     }
 
     if (!swapContractsConfigured) {
-      const estimate = amount * (payToken.price / receiveToken.price) *
-        (SWAP_FEE_NUMERATOR / SWAP_FEE_DENOMINATOR);
-      setReceiveAmount(Number.isFinite(estimate) ? estimate.toFixed(6) : '');
+      setReceiveAmount('');
       setQuoteUnavailable(true);
       return;
     }
@@ -383,21 +382,10 @@ export const SwapInterface = () => {
       // ── Enforce token purchase limits ──
       if (receiveToken.address !== ZERO_ADDRESS) {
         // Get per-token limits
-        const { data: limitsConfig } = await supabase
-          .from('admin_config')
-          .select('config_value')
-          .eq('config_key', `token_limits_${receiveToken.address}`)
-          .maybeSingle();
-
-        // Get global limits as fallback
-        const { data: globalConfig } = await supabase
-          .from('admin_config')
-          .select('config_value')
-          .eq('config_key', 'token_factory_pricing')
-          .maybeSingle();
-
-        const perTokenLimits = limitsConfig?.config_value as Record<string, number> | null;
-        const globalLimits = globalConfig?.config_value as Record<string, number> | null;
+        const limitsRes = await fetch('/api/defi/limits', { credentials: 'include', cache: 'no-store' });
+        const limits = limitsRes.ok ? await limitsRes.json() : {};
+        const perTokenLimits = limits[`token_limits_${receiveToken.address}`] as Record<string, number> | null ?? null;
+        const globalLimits = limits['token_factory_pricing'] as Record<string, number> | null ?? null;
 
         // Use per-token if set, otherwise fallback to global (0 = unlimited)
         const maxBuy = perTokenLimits?.max_buy_per_wallet || globalLimits?.global_max_buy_per_wallet || 0;
@@ -419,16 +407,12 @@ export const SwapInterface = () => {
 
         // Check daily buy limit (only if limit > 0)
         if (dailyLimit > 0) {
-          const oneDayAgo = new Date(Date.now() - 86400000).toISOString();
-          const { data: recentBuys } = await supabase
-            .from('transactions')
-            .select('amount')
-            .eq('user_id', user.id)
-            .eq('to_address', 'swap-pool')
-            .eq('status', 'confirmed')
-            .gte('created_at', oneDayAgo);
-
-          const totalBoughtToday = (recentBuys || []).reduce((sum, tx) => sum + tx.amount, 0);
+          const recentSwapsRes = await fetch('/api/defi/recent-swaps', { credentials: 'include', cache: 'no-store' });
+          const recentSwaps = recentSwapsRes.ok ? await recentSwapsRes.json() : [];
+          const cutoff = Date.now() - 86400000;
+          const totalBoughtToday = (Array.isArray(recentSwaps) ? recentSwaps : [])
+            .filter((tx: any) => new Date(tx.created_at).getTime() >= cutoff)
+            .reduce((sum: number, tx: any) => sum + Number(tx.amount_out ?? 0), 0);
           if (totalBoughtToday + receiveAmt > dailyLimit) {
             toast({
               title: 'Daily Limit Reached',
@@ -457,6 +441,21 @@ export const SwapInterface = () => {
         }
       }
 
+      if (txHash) {
+        await fetch('/api/defi/swaps', {
+          method: 'POST',
+          credentials: 'include',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            txHash,
+            tokenIn: payToken.symbol,
+            tokenOut: receiveToken.symbol,
+            amountIn: amount,
+            amountOut: receiveAmt,
+            walletAddress: signerAddress,
+          }),
+        }).catch(() => {});
+      }
       if (txHash) {
         toast({
           title: 'Swap executed on-chain!',

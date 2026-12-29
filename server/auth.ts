@@ -589,17 +589,15 @@ export async function setupAuth(app: Express): Promise<void> {
       } catch {
     // Best-effort side effects must not block the primary authentication response.
   }
-      const privilegedRole = addr === (process.env.FOUNDER_WALLET_ADDRESS ?? process.env.FOUNDER_WALLET ?? "0x6422d12bfaddee5142bfad21b3006a74d09017b1").toLowerCase()
-        ? "founder" : undefined;
+      const { getRolesForWallet, isFounderWallet: founderWalletMatch } = await import("./privilegedWallets");
+      const walletRoles = getRolesForWallet(addr);
+      const privilegedRole = founderWalletMatch(addr) ? "founder" : walletRoles.includes("admin") ? "admin" : undefined;
 
-      // Immediately ensure admin+founder roles for the founder wallet on every login.
-      // This fixes the "shows as regular user" bug on fresh deploys where the
-      // user_roles row may not have been seeded yet for this wallet account.
-      const founderWallet = (
-        process.env.FOUNDER_WALLET_ADDRESS ?? process.env.FOUNDER_WALLET ?? "0x6422d12bfaddee5142bfad21b3006a74d09017b1"
-      ).toLowerCase();
-      if (addr === founderWallet) {
-        for (const role of ["user", "admin", "founder"]) {
+      // Immediately ensure admin/founder roles for configured privileged
+      // wallets on every login. This fixes the "shows as regular user" bug on
+      // fresh deploys where user_roles may not have been seeded for the wallet.
+      if (walletRoles.length > 0) {
+        for (const role of walletRoles) {
           await pgPool.query(
             `INSERT INTO user_roles (id, user_id, role)
              VALUES (gen_random_uuid(), $1, $2)
@@ -607,7 +605,7 @@ export async function setupAuth(app: Express): Promise<void> {
             [user.id, role]
           ).catch(() => {});
         }
-        console.log(`[auth] Founder wallet login — roles ensured for ${user.id}`);
+        console.log(`[auth] Privileged wallet login — roles ensured for ${user.id} (${walletRoles.join(", ")})`);
       }
 
       await new Promise<void>((resolve, reject) =>

@@ -56,6 +56,7 @@ import {
 import { buildRpcEndpointList, checkRpcEndpoint } from "./infrastructureHealth";
 import { buildNodeRpcUrl, isLoopbackNodeHost, normalizeNodeHost, parseNodeRpcTarget, probeNodeRpc, resolveNodeRpcUrl } from "./nodeRpcProbe";
 import { hasAdminRole, hasFounderRole, normalizeRoleNames } from "./roles";
+import { registerDeFiProtocolRoutes } from "./defiProtocol";
 import { DEFAULT_FAIL2BAN_JAILS } from "./fail2banPresets";
 import {
   getTokenDeploymentReadiness,
@@ -534,6 +535,10 @@ export function registerRoutes(expressApp: Express) {
   // route handlers receive the correct string parameter types.
   const app = expressApp as unknown as RouteRegistrar;
   app.use(enrichUserWithRoles);
+  // Real DeFi protocol endpoints are registered before the legacy handlers so
+  // they are the canonical implementation for swaps, liquidity, farming,
+  // vaults, perpetuals, predictions, orders, bridge settlement and launchpad.
+  registerDeFiProtocolRoutes(app, requireAuth, requireAdmin);
 
   // ── Auth ──────────────────────────────────────────────────────────────────
   app.get("/api/me", async (req, res) => {
@@ -8558,15 +8563,6 @@ export function registerRoutes(expressApp: Express) {
         status VARCHAR(20) DEFAULT 'pending',
         created_at TIMESTAMPTZ DEFAULT NOW()
       );
-      INSERT INTO prediction_markets (id,question,category,yes_pool,no_pool,volume,ends_at)
-      VALUES
-        ('pm-gyds-1usd','Will GYDS price exceed $1.00 by end of Q3 2026?','Price',182400,94800,277200,'2026-09-30'),
-        ('pm-gyds-100v','Will GYDSchain reach 100 active validators by Dec 2026?','Network',56000,88000,144000,'2026-12-31'),
-        ('pm-eth-4k','Will ETH price be above $4,000 on Aug 1, 2026?','Price',410000,230000,640000,'2026-08-01'),
-        ('pm-gyds-tvl10m','Will GYDSchain TVL exceed $10M by mainnet launch?','DeFi',72000,28000,100000,'2026-10-01'),
-        ('pm-btc-120k','BTC above $120,000 on Jan 1, 2027?','Price',320000,280000,600000,'2027-01-01'),
-        ('pm-gyds-main','GYDSchain mainnet launch before Dec 2026?','Network',95000,45000,140000,'2026-12-31')
-      ON CONFLICT (id) DO NOTHING;
     `).catch(() => {});
   })();
 

@@ -1,5 +1,4 @@
 import { useState, useEffect } from 'react';
-import { supabase } from '@/integrations/supabase/client';
 import { useAuth } from '@/contexts/AuthContext';
 import { Badge } from '@/components/ui/badge';
 import { ArrowRight, Clock } from 'lucide-react';
@@ -7,13 +6,12 @@ import { formatDistanceToNow } from 'date-fns';
 
 interface SwapTx {
   id: string;
-  amount: number;
-  fee: number;
-  from_address: string;
-  to_address: string;
-  status: string;
+  amount_in: number;
+  amount_out: number;
+  token_in: string;
+  token_out: string;
+  tx_hash: string;
   created_at: string;
-  tx_hash: string | null;
 }
 
 export const RecentSwaps = () => {
@@ -24,27 +22,23 @@ export const RecentSwaps = () => {
   useEffect(() => {
     if (!user) { setSwaps([]); setLoading(false); return; }
 
+    let cancelled = false;
     const load = async () => {
-      setLoading(true);
-      const { data } = await supabase
-        .from('transactions')
-        .select('id, amount, fee, from_address, to_address, status, created_at, tx_hash')
-        .eq('user_id', user.id)
-        .eq('to_address', 'swap-pool')
-        .order('created_at', { ascending: false })
-        .limit(5);
-      if (data) setSwaps(data);
-      setLoading(false);
+      try {
+        const res = await fetch('/api/defi/recent-swaps', { credentials: 'include', cache: 'no-store' });
+        if (!res.ok) throw new Error(`Request failed (${res.status})`);
+        const data = await res.json();
+        if (!cancelled) setSwaps(Array.isArray(data) ? data : []);
+      } catch {
+        if (!cancelled) setSwaps([]);
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
     };
 
     load();
-
-    const channel = supabase
-      .channel('user-swaps')
-      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'transactions', filter: `user_id=eq.${user.id}` }, () => load())
-      .subscribe();
-
-    return () => { supabase.removeChannel(channel); };
+    const refresh = window.setInterval(load, 15000);
+    return () => { cancelled = true; window.clearInterval(refresh); };
   }, [user]);
 
   if (!user || (swaps.length === 0 && !loading)) return null;
@@ -67,23 +61,19 @@ export const RecentSwaps = () => {
             >
               <div className="flex items-center gap-2 min-w-0">
                 <div className="flex items-center gap-1 text-sm font-medium truncate">
-                  <span className="truncate max-w-[80px]">{(tx.from_address ?? (tx as any).fromAddress ?? '—').slice(0, 8)}…</span>
+                  <span className="truncate max-w-[90px]">{tx.token_in} → {tx.token_out}</span>
                   <ArrowRight className="h-3 w-3 text-muted-foreground shrink-0" />
-                  <span className="text-muted-foreground">Swap</span>
                 </div>
               </div>
               <div className="flex items-center gap-3 shrink-0">
                 <div className="text-right">
-                  <div className="text-sm font-semibold">{Number(tx.amount).toFixed(4)}</div>
+                  <div className="text-sm font-semibold">{Number(tx.amount_out).toFixed(4)}</div>
                   <div className="text-xs text-muted-foreground">
                     {formatDistanceToNow(new Date(tx.created_at), { addSuffix: true })}
                   </div>
                 </div>
-                <Badge
-                  variant="secondary"
-                  className={tx.status === 'confirmed' ? 'text-primary bg-primary/10' : 'text-amber-500 bg-amber-500/10'}
-                >
-                  {tx.status}
+                <Badge variant="secondary" className="text-primary bg-primary/10">
+                  confirmed
                 </Badge>
               </div>
             </div>
