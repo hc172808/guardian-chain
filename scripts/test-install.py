@@ -248,14 +248,12 @@ class InstallerTests(unittest.TestCase):
 
     def test_node_receives_unattended_setting(self):
         self.stub("requirements.sh")
-        self.stub("node-network.sh")
-        self.stub("node-profile.sh")
-        self.stub("install-fullnode.sh")
+        self.stub("install-node-setup.sh")
         self.stub_credentials()
         result = self.run_install("--fullnode", "--noninteractive", env={"NONINTERACTIVE": "0"})
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.events.read_text().splitlines(), [
-            "install-credentials.sh|1|fullnode", "requirements.sh|1|--no-docker", "install-fullnode.sh|1|"
+            "install-credentials.sh|1|fullnode", "requirements.sh|1|--no-docker", "install-node-setup.sh|1|fullnode"
         ])
 
     def test_all_preflight_before_any_child(self):
@@ -264,89 +262,63 @@ class InstallerTests(unittest.TestCase):
         self.stub("env-file.sh")
         result = self.run_install("--all")
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn("install-all-nodes.sh", result.stderr)
+        self.assertIn("install-node-setup.sh", result.stderr)
         self.assert_no_children()
 
     def test_all_missing_child_installer_fails_before_any_child(self):
-        for script in (
-            "requirements.sh", "deploy-dashboard.sh", "env-file.sh", "install-all-nodes.sh",
-            "install-bootnode.sh", "install-fullnode.sh", "node-network.sh", "node-profile.sh",
-        ):
+        for script in ("requirements.sh", "deploy-dashboard.sh", "env-file.sh"):
             self.stub(script)
-        result = self.run_install("--all", env={
-            "GYDS_GENESIS_HASH": "0x" + "1" * 64,
-            "GYDS_BOOTSTRAP_NODES": "enode://node@203.0.113.10:30303",
-            "GYDS_ALLOWED_NODES": "approved-node-id",
-        })
+        result = self.run_install("--all")
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn("Script not found: install-litenode.sh", result.stderr)
+        self.assertIn("Script not found: install-node-setup.sh", result.stderr)
         self.assert_no_children()
 
-    def test_individual_node_missing_source_fails_before_requirements(self):
+    def test_individual_node_missing_node_setup_helper_fails_before_requirements(self):
         self.stub("requirements.sh")
-        self.stub("node-network.sh")
-        self.stub("node-profile.sh")
-        self.stub("install-fullnode.sh")
         self.stub_credentials()
-        shutil.rmtree(self.root / "node-fixes/fullnode")
         result = self.run_install("--fullnode")
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn("Source preflight failed for fullnode", result.stderr)
+        self.assertIn("Script not found: install-node-setup.sh", result.stderr)
         self.assert_no_children()
         self.assertFalse(Path(f"{self.events}.credentials").exists())
 
-    def test_all_missing_node_source_fails_before_credentials_or_children(self):
-        for script in ("requirements.sh", "deploy-dashboard.sh", "env-file.sh", "install-all-nodes.sh", "install-bootnode.sh", "install-fullnode.sh", "install-litenode.sh", "node-network.sh", "node-profile.sh"):
+    def test_all_missing_node_setup_helper_fails_before_credentials_or_children(self):
+        for script in ("requirements.sh", "deploy-dashboard.sh", "env-file.sh"):
             self.stub(script)
         self.stub_credentials()
-        shutil.rmtree(self.root / "node-fixes/litenode")
-        result = self.run_install("--all", env={
-            "GYDS_GENESIS_HASH": "0x" + "1" * 64,
-            "GYDS_BOOTSTRAP_NODES": "enode://node@203.0.113.10:30303",
-            "GYDS_ALLOWED_NODES": "approved-node-id",
-        })
+        result = self.run_install("--all")
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn("Source preflight failed for litenode", result.stderr)
+        self.assertIn("Script not found: install-node-setup.sh", result.stderr)
         self.assert_no_children()
         self.assertFalse(Path(f"{self.events}.credentials").exists())
 
-    def test_all_runs_credentials_dashboard_and_nodes_in_order(self):
-        for script in ("requirements.sh", "deploy-dashboard.sh", "env-file.sh", "install-all-nodes.sh", "install-bootnode.sh", "install-fullnode.sh", "install-litenode.sh", "node-network.sh", "node-profile.sh"):
+    def test_all_runs_credentials_dashboard_and_main_node_in_order(self):
+        for script in ("requirements.sh", "deploy-dashboard.sh", "env-file.sh", "install-node-setup.sh"):
             self.stub(script)
         self.stub_credentials()
-        result = self.run_install("--all", env={
-            "GYDS_GENESIS_HASH": "0x" + "1" * 64,
-            "GYDS_BOOTSTRAP_NODES": "enode://node@203.0.113.10:30303",
-            "GYDS_ALLOWED_NODES": "approved-node-id",
-        })
+        result = self.run_install("--all")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.events.read_text().splitlines(), [
             "install-credentials.sh|1|all",
             "requirements.sh|1|",
             "deploy-dashboard.sh|1|",
-            "install-all-nodes.sh|1|--all",
+            "install-node-setup.sh|1|genesis",
         ])
 
-    def test_all_missing_network_settings_warn_and_install_ready_roles(self):
-        for script in ("requirements.sh", "deploy-dashboard.sh", "env-file.sh", "install-all-nodes.sh", "install-bootnode.sh", "install-fullnode.sh", "install-litenode.sh", "node-network.sh", "node-profile.sh"):
+    def test_all_reports_one_node_per_server_rule(self):
+        for script in ("requirements.sh", "deploy-dashboard.sh", "env-file.sh", "install-node-setup.sh"):
             self.stub(script)
         self.stub_credentials()
-        result = self.run_install("--all", env={
-            "GYDS_GENESIS_HASH": "",
-            "GYDS_BOOTSTRAP_NODES": "",
-            "GYDS_ALLOWED_NODES": "",
-        })
+        result = self.run_install("--all")
         self.assertEqual(result.returncode, 0, result.stderr)
         output = result.stdout + result.stderr
-        self.assertIn("are not set yet, so the nodes that need them will wait", output)
-        self.assertIn("GYDS_GENESIS_HASH", output)
-        self.assertIn("GYDS_BOOTSTRAP_NODES", output)
-        self.assertIn("GYDS_ALLOWED_NODES", output)
+        self.assertIn("ONE node per server", output)
+        self.assertIn("INSTALL_MODES_GUIDE.md", output)
         self.assertEqual(self.events.read_text().splitlines(), [
             "install-credentials.sh|1|all",
             "requirements.sh|1|",
             "deploy-dashboard.sh|1|",
-            "install-all-nodes.sh|1|--all",
+            "install-node-setup.sh|1|genesis",
         ])
 
     def test_child_failure_stops_success_notice(self):
@@ -387,47 +359,56 @@ class InstallerTests(unittest.TestCase):
         self.assertEqual(len(self.credential_values(creds)["FOUNDER_PASSWORD"]), 24)
 
     def test_node_installer_failure_prints_failure_notice(self):
-        for script in ("requirements.sh", "node-network.sh", "node-profile.sh"):
-            self.stub(script)
-        self.stub("install-fullnode.sh", status=9)
+        self.stub("requirements.sh")
+        self.stub("install-node-setup.sh", status=9)
         self.stub_credentials()
         result = self.run_install("--fullnode")
         self.assertEqual(result.returncode, 9)
         self.assertIn("Installation failed during fullnode", result.stderr)
+        self.assertEqual(self.events.read_text().splitlines(), [
+            "install-credentials.sh|1|fullnode",
+            "requirements.sh|1|--no-docker",
+            "install-node-setup.sh|1|fullnode",
+        ])
 
-    def test_litenode_without_peer_settings_waits_and_continues(self):
-        for script in ("requirements.sh", "node-network.sh", "node-profile.sh", "install-litenode.sh", "install-all-nodes.sh"):
-            self.stub(script)
+    def test_litenode_runs_node_setup_helper(self):
+        self.stub("requirements.sh")
+        self.stub("install-node-setup.sh")
         self.stub_credentials()
         result = self.run_install("--litenode")
         self.assertEqual(result.returncode, 0, result.stderr)
-        output = result.stdout + result.stderr
-        self.assertIn("GYDS_BOOTSTRAP_NODES", output)
-        self.assertIn("GYDS_ALLOWED_NODES", output)
         self.assertEqual(self.events.read_text().splitlines(), [
             "install-credentials.sh|1|litenode",
             "requirements.sh|1|--no-docker --no-wireguard",
-            "install-all-nodes.sh|1|--litenode",
+            "install-node-setup.sh|1|litenode",
         ])
 
-    def test_litenode_with_peer_settings_runs(self):
-        for script in ("requirements.sh", "node-network.sh", "node-profile.sh", "install-litenode.sh", "install-all-nodes.sh"):
-            self.stub(script)
-        self.stub_credentials()
-        result = self.run_install("--litenode", env=self.LITE_NET)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(self.events.read_text().splitlines(), [
-            "install-credentials.sh|1|litenode",
-            "requirements.sh|1|--no-docker --no-wireguard",
-            "install-all-nodes.sh|1|--litenode",
-        ])
+    def test_boost_and_genesis_modes_use_node_setup_helper(self):
+        for flag, role, req_args in (("--boost", "boost", "--no-docker"), ("--genesis", "genesis", "")):
+            self.events.unlink(missing_ok=True)
+            self.stub("requirements.sh")
+            self.stub("install-node-setup.sh")
+            self.stub_credentials()
+            result = self.run_install(flag)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            expected_req = f"requirements.sh|1|{req_args}" if req_args else "requirements.sh|1|"
+            self.assertEqual(self.events.read_text().splitlines(), [
+                f"install-credentials.sh|1|{role}",
+                expected_req,
+                f"install-node-setup.sh|1|{role}",
+            ])
 
-    def test_litenode_requires_multi_node_installer(self):
-        for script in ("requirements.sh", "node-network.sh", "node-profile.sh", "install-litenode.sh"):
-            self.stub(script)
+    def test_bootnode_flag_rejected_with_guidance(self):
+        result = self.run_install("--bootnode")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("bootnode role is not provided by gyds-explorer node-setup.sh", result.stderr)
+        self.assert_no_children()
+
+    def test_litenode_requires_node_setup_helper(self):
+        self.stub("requirements.sh")
         result = self.run_install("--litenode", env=self.LITE_NET)
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn("Script not found: install-all-nodes.sh", result.stderr)
+        self.assertIn("Script not found: install-node-setup.sh", result.stderr)
         self.assert_no_children()
 
     def test_generated_passwords_have_exact_length(self):

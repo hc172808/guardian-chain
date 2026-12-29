@@ -11,11 +11,16 @@
 # ║                                                                              ║
 # ║  Usage:                                                                      ║
 # ║    sudo bash install.sh                      # interactive menu             ║
-# ║    sudo bash install.sh --dashboard          # dashboard only               ║
 # ║    sudo bash install.sh --requirements       # system deps only             ║
-# ║    sudo bash install.sh --fullnode           # full blockchain node         ║
-# ║    sudo bash install.sh --all                # everything                   ║
-# ║    sudo bash install.sh --dashboard --noninteractive # unattended          ║
+# ║    sudo bash install.sh --dashboard          # dashboard only               ║
+# ║    sudo bash install.sh --fullnode           # one node on this server      ║
+# ║    sudo bash install.sh --litenode           # (also --validator --rpc      ║
+# ║    sudo bash install.sh --boost --genesis    #  --boost --genesis)          ║
+# ║    sudo bash install.sh --all                # dashboard + MAIN node        ║
+# ║    sudo bash install.sh --redeploy           # update existing install      ║
+# ║  Nodes in modes 3 and 4 are installed with gyds-explorer node-setup.sh:      ║
+# ║    https://github.com/hc172808/gyds-explorer.git                            ║
+# ║  Full mode guide: INSTALL_MODES_GUIDE.md                                     ║
 # ╚══════════════════════════════════════════════════════════════════════════════╝
 # -E: make the ERR trap fire inside functions too (e.g. run_script), so a
 # failing node installer always prints the "Installation failed" notice.
@@ -65,8 +70,11 @@ while [[ $# -gt 0 ]]; do
     --litenode)        select_mode litenode ;;
     --validator)       select_mode validator ;;
     --rpc)             select_mode rpc ;;
-    --bootnode)        select_mode bootnode ;;
-    --genesis)         select_mode genesis ;;
+    --boost)           select_mode boost ;;
+    --genesis|--main)  select_mode genesis ;;
+    --bootnode)
+      err "The standalone bootnode role is not provided by gyds-explorer node-setup.sh. Use --fullnode (a full node can serve as a peering/bootstrap node) or --boost. See INSTALL_MODES_GUIDE.md."
+      exit 1 ;;
     --all|-a)          select_mode all ;;
     --redeploy)        select_mode redeploy ;;
     --minimal|--no-docker|--no-go|--no-wireguard|--certbot|--pg-client-only)
@@ -81,11 +89,15 @@ while [[ $# -gt 0 ]]; do
       shift 2
       continue ;;
     -h|--help)
-      sed -n '3,18p' "$0" | sed 's/^# //' | sed 's/^#//'
+      sed -n '3,24p' "$0" | sed 's/^# //' | sed 's/^#//'
       echo "  --redeploy                 Update an existing installation"
       echo "  --noninteractive           Skip prompts (requires a mode)"
-      echo "  --node-scripts SOURCE      Optional node scripts repo (owner/repo, repo URL, or raw URL), e.g. hc172808/gyds-explorer"
+      echo "  --node-scripts SOURCE      Optional node scripts repo for the dashboard Node Installer, e.g. hc172808/gyds-explorer"
       echo "  --requirements options: --minimal --no-docker --no-go --no-wireguard --certbot --pg-client-only"
+      echo ""
+      echo "  Modes 3 (single node) and 4 (dashboard + MAIN node) use gyds-explorer node-setup.sh:"
+      echo "    https://github.com/hc172808/gyds-explorer.git"
+      echo "  Each node-setup.sh install handles ONE node per server; see INSTALL_MODES_GUIDE.md."
       exit 0 ;;
     *) err "Unknown flag: $arg. Use --help for supported options."; exit 1 ;;
   esac
@@ -149,16 +161,16 @@ if [[ -z "$MODE" && "$NONINTERACTIVE" != "1" ]]; then
   echo -e "  ${GREEN}[2]${NC}  ChainCore Dashboard"
   echo -e "       (Full web dashboard + API server + database + Nginx — installs requirements first)"
   echo ""
-  echo -e "  ${GREEN}[3]${NC}  Blockchain nodes — pick which type(s):"
-  echo -e "       [3a] Full node + RPC      (stores full chain state, serves JSON-RPC)"
-  echo -e "       [3b] Lite node            (light client, minimal storage)"
-  echo -e "       [3c] Validator node       (participates in PoS consensus)"
-  echo -e "       [3d] RPC node             (dedicated JSON-RPC endpoint)"
-  echo -e "       [3e] Bootnode             (peer discovery only)"
-  echo -e "       [3f] Genesis node         (network genesis/bootstrap)"
+  echo -e "  ${GREEN}[3]${NC}  Blockchain node — ONE node per server via gyds-explorer node-setup.sh:"
+  echo -e "       [3a] Full node            (NODE_TYPE=full, syncs from MAIN)"
+  echo -e "       [3b] Lite node            (NODE_TYPE=lite, syncs from FULL nodes)"
+  echo -e "       [3c] Validator node       (NODE_TYPE=validator, Clique authority)"
+  echo -e "       [3d] RPC node             (NODE_TYPE=rpc, public JSON-RPC endpoint)"
+  echo -e "       [3e] Boost node           (NODE_TYPE=boost, extra archive RPC)"
+  echo -e "       [3f] Genesis / MAIN node  (NODE_TYPE=main, one authority per network)"
   echo ""
-  echo -e "  ${GREEN}[4]${NC}  Standard stack (requirements + dashboard + bootnode + full + lite)"
-  echo -e "       (Excludes validator, genesis, and dedicated RPC; install those separately)"
+  echo -e "  ${GREEN}[4]${NC}  Full stack (requirements + dashboard + MAIN node via node-setup.sh)"
+  echo -e "       (Add full/lite/rpc/boost/validator nodes on other servers with option 3)"
   echo ""
   echo -e "  ${GREEN}[5]${NC}  Update / redeploy existing installation"
   echo ""
@@ -178,7 +190,7 @@ if [[ -z "$MODE" && "$NONINTERACTIVE" != "1" ]]; then
         3b|b) MODE="litenode" ;;
         3c|c) MODE="validator" ;;
         3d|d) MODE="rpc" ;;
-        3e|e) MODE="bootnode" ;;
+        3e|e) MODE="boost" ;;
         3f|f) MODE="genesis" ;;
         *)    err "Unknown sub-choice: $MENU_SUB"; exit 1 ;;
       esac
@@ -235,10 +247,29 @@ run_script() {
   bash "$path" "$@"
 }
 
+# Modes 3 (single node) and 4 (dashboard + MAIN node) install nodes with
+# gyds-explorer's node-setup.sh. See INSTALL_MODES_GUIDE.md for the full guide.
+run_node_setup() {
+  local role="$1" wrapper
+  wrapper=$(require_script "install-node-setup.sh")
+  info "Installing ${role} node with gyds-explorer node-setup.sh..."
+  bash "$wrapper" "$role"
+}
+
 # Network settings can be added later in Admin → Server Config or in .env.
 # Read them from those files (never executed, only KEY=VALUE lines) so a rerun
 # of this installer picks them up without exporting anything by hand.
-NETWORK_SETTING_KEYS=(GYDS_GENESIS_HASH GYDS_BOOTSTRAP_NODES GYDS_ALLOWED_NODES LITE_RPC_ENDPOINTS GYDS_UPSTREAM_RPC GYDS_NODE_SCRIPTS_URL)
+NETWORK_SETTING_KEYS=(
+  GYDS_NODE_SCRIPTS_URL
+  GYDS_NODE_SETUP_REPO
+  GYDS_NODE_SETUP_SCRIPT
+  GYDS_MAIN_NODE_IP GYDS_MAIN_NODE_ENODE GYDS_FULL_NODE_IPS
+  GYDS_GENESIS_FILE GYDS_PUBLIC_RPC GYDS_P2P_ADVERTISE_IP
+  GYDS_P2P_FIREWALL_SCOPE GYDS_P2P_VPN_INTERFACE GYDS_P2P_VPN_CIDR
+  GYDS_RPC_VPN_BIND_IP GYDS_VALIDATOR_ADDRESS
+  GYDS_NODE_SETUP_ADMIN_WALLET GYDS_NODE_SETUP_ADMIN_LABEL
+  GYDS_NODE_SETUP_VALIDATOR_PASSWORD GYDS_NODE_SETUP_NAME
+)
 load_saved_network_settings() {
   local app_dir="${APP_DIR:-/var/www/gydschain}" file key val wanted
   for file in "${app_dir}/gyds-config.env" "${app_dir}/.env" "${SCRIPT_DIR}/.env"; do
@@ -258,67 +289,6 @@ load_saved_network_settings() {
   return 0
 }
 
-network_settings_apply() {
-  [[ "$MODE" == "all" || "$MODE" == "litenode" || "$MODE" == "bootnode" ]]
-}
-
-genesis_hash_needed() {
-  [[ "$MODE" == "all" || "$MODE" == "bootnode" ]] && [[ "${CHAIN_ID:-198282}" == "198282" ]]
-}
-
-prompt_all_configuration() {
-  network_settings_apply || return 0
-  [[ "$NONINTERACTIVE" != "1" && -t 0 ]] || return 0
-  step "Network settings (optional — press Enter to skip and add them later)"
-  if genesis_hash_needed && [[ -z "${GYDS_GENESIS_HASH:-}" ]]; then
-    read -rp "Verified mainnet genesis hash (0x + 64 hex characters): " GYDS_GENESIS_HASH || true
-  fi
-  if [[ "$MODE" != "bootnode" ]]; then
-    if [[ -z "${GYDS_BOOTSTRAP_NODES:-}" ]]; then
-      read -rp "Trusted bootstrap peer(s), comma-separated: " GYDS_BOOTSTRAP_NODES || true
-    fi
-    if [[ -z "${GYDS_ALLOWED_NODES:-}" ]]; then
-      read -rp "Approved lite-node peer ID(s), comma-separated: " GYDS_ALLOWED_NODES || true
-    fi
-  fi
-}
-
-# Missing settings no longer stop the install: the roles that need them are
-# left waiting and everything else is installed. Values that are present but
-# malformed are still rejected before any change is made.
-validate_all_configuration() {
-  network_settings_apply || return 0
-  local pending=()
-  if genesis_hash_needed; then
-    if [[ -z "${GYDS_GENESIS_HASH:-}" ]]; then
-      pending+=("GYDS_GENESIS_HASH — needed by the bootnode")
-    elif [[ ! "${GYDS_GENESIS_HASH}" =~ ^0x[[:xdigit:]]{64}$ || "${GYDS_GENESIS_HASH,,}" =~ ^0x0{64}$ ]]; then
-      err "GYDS_GENESIS_HASH must be a non-zero 0x-prefixed 32-byte hash."
-      err "No packages or services were changed. Correct the value (or remove it to add later) and rerun."
-      return 1
-    fi
-  fi
-  if [[ "$MODE" != "bootnode" ]]; then
-    [[ -n "${GYDS_BOOTSTRAP_NODES:-}" ]] || pending+=("GYDS_BOOTSTRAP_NODES — trusted bootstrap peer(s), needed by the lite node")
-    [[ -n "${GYDS_ALLOWED_NODES:-}" ]] || pending+=("GYDS_ALLOWED_NODES — approved peer ID(s), needed by the lite node")
-  fi
-  if (( ${#pending[@]} > 0 )); then
-    warn "These network settings are not set yet, so the nodes that need them will wait:"
-    printf '      - %s\n' "${pending[@]}"
-    warn "The rest of the installation will continue. Add them later in Admin → Server Config"
-    warn "or in ${APP_DIR:-/var/www/gydschain}/.env, then rerun this installer with the same option."
-  fi
-  if [[ "$MODE" == "bootnode" && -z "${GYDS_GENESIS_HASH:-}" ]] && genesis_hash_needed; then
-    BOOTNODE_PENDING=1
-  fi
-  export GYDS_BOOTSTRAP_NODES="${GYDS_BOOTSTRAP_NODES:-}" GYDS_ALLOWED_NODES="${GYDS_ALLOWED_NODES:-}"
-  export GYDS_GENESIS_HASH="${GYDS_GENESIS_HASH:-}"
-  [[ -n "${LITE_RPC_ENDPOINTS:-}" ]] && export LITE_RPC_ENDPOINTS
-  [[ -n "${GYDS_UPSTREAM_RPC:-}" ]] && export GYDS_UPSTREAM_RPC
-  [[ -n "${CHAIN_ID:-}" ]] && export CHAIN_ID
-  return 0
-}
-
 # Validate every dependency before installing packages or changing services.
 case "$MODE" in
   requirements) require_script "requirements.sh" >/dev/null ;;
@@ -331,56 +301,16 @@ case "$MODE" in
     require_script "requirements.sh" >/dev/null
     require_script "deploy-dashboard.sh" >/dev/null
     require_script "env-file.sh" >/dev/null
-    require_script "install-all-nodes.sh" >/dev/null
-    require_script "install-bootnode.sh" >/dev/null
-    require_script "install-fullnode.sh" >/dev/null
-    require_script "install-litenode.sh" >/dev/null
-    require_script "node-network.sh" >/dev/null
-    require_script "node-profile.sh" >/dev/null
-    NODE_SOURCE_PREFLIGHT=$(require_script "node-source-preflight.sh") ;;
-  fullnode|litenode|validator|rpc|bootnode|genesis)
+    require_script "install-node-setup.sh" >/dev/null ;;
+  fullnode|litenode|validator|rpc|boost|genesis)
     require_script "requirements.sh" >/dev/null
-    require_script "node-network.sh" >/dev/null
-    case "$MODE" in fullnode|litenode) require_script "node-profile.sh" >/dev/null ;; esac
-    # The lite node is installed through the multi-node installer.
-    [[ "$MODE" != "litenode" ]] || require_script "install-all-nodes.sh" >/dev/null
-    NODE_SOURCE_PREFLIGHT=$(require_script "node-source-preflight.sh")
-    NODE_SCRIPT="install-${MODE}.sh"
-    case "$MODE" in
-      validator) NODE_SCRIPT="install-validatornode.sh" ;;
-      rpc) NODE_SCRIPT="install-rpcnode.sh" ;;
-    esac
-    require_script "$NODE_SCRIPT" >/dev/null ;;
+    require_script "install-node-setup.sh" >/dev/null ;;
   redeploy)
     require_script "gyds-update.sh" >/dev/null ;;
 esac
-BOOTNODE_PENDING=0
 load_saved_network_settings
 validate_node_scripts_source
-prompt_all_configuration
-validate_all_configuration
-
-preflight_node_source() {
-  local role="$1" source_dir="${2:-}"
-  bash "$NODE_SOURCE_PREFLIGHT" "$PROJECT_ROOT" "$role" "$source_dir"
-}
-
-if [[ -n "${NODE_SOURCE_PREFLIGHT:-}" ]]; then
-  PROJECT_ROOT="${PROJECT_ROOT:-$(cd "$(dirname "$NODE_SOURCE_PREFLIGHT")/../.." && pwd)}"
-  case "$MODE" in
-    all)
-      preflight_node_source bootnode
-      preflight_node_source fullnode
-      preflight_node_source litenode
-      ;;
-    fullnode) preflight_node_source fullnode "${NODE_SOURCE_DIR:-}" ;;
-    litenode) preflight_node_source litenode "${NODE_SOURCE_DIR:-}" ;;
-    validator) preflight_node_source validatornode "${NODE_SOURCE_DIR:-}" ;;
-    rpc) preflight_node_source rpcnode "${NODE_SOURCE_DIR:-}" ;;
-    bootnode) preflight_node_source bootnode "${SRC_DIR:-}" ;;
-    genesis) preflight_node_source genesis "${NODE_SOURCE_DIR:-}" ;;
-  esac
-fi
+export GYDS_NODE_SETUP_REPO="${GYDS_NODE_SETUP_REPO:-https://github.com/hc172808/gyds-explorer.git}"
 
 REQ_SCRIPT=$(find_script "requirements.sh" || true)
 # Do not print the failing command: it could contain credentials.
@@ -390,7 +320,7 @@ trap 'status=$?; err "Installation failed during $MODE (line $LINENO, exit $stat
 # its credentials automatically and saves them to one private file. Re-runs
 # reuse the existing values instead of rotating them.
 case "$MODE" in
-  dashboard|all|fullnode|litenode|validator|rpc|bootnode|genesis)
+  dashboard|all|fullnode|litenode|validator|rpc|boost|genesis)
     CRED_SCRIPT=$(require_script "install-credentials.sh")
     # shellcheck source=/dev/null
     source "$CRED_SCRIPT"
@@ -435,50 +365,46 @@ case "$MODE" in
 
   # ── 3. Individual node types ───────────────────────────────────────────────
   fullnode)
-    step "Installing requirements + Full Node"
+    step "Installing requirements + Full node (gyds-explorer node-setup.sh)"
     NONINTERACTIVE="$NONINTERACTIVE" bash "$REQ_SCRIPT" --no-docker
-    run_script "install-fullnode.sh"
+    run_node_setup "fullnode"
     ;;
 
   litenode)
-    step "Installing requirements + Lite Node"
+    step "Installing requirements + Lite node (gyds-explorer node-setup.sh)"
     NONINTERACTIVE="$NONINTERACTIVE" bash "$REQ_SCRIPT" --no-docker --no-wireguard
-    run_script "install-all-nodes.sh" --litenode
+    run_node_setup "litenode"
     ;;
 
   validator)
-    step "Installing requirements + Validator Node"
+    step "Installing requirements + Validator node (gyds-explorer node-setup.sh)"
     NONINTERACTIVE="$NONINTERACTIVE" bash "$REQ_SCRIPT"
-    run_script "install-validatornode.sh"
+    run_node_setup "validator"
     ;;
 
   rpc)
-    step "Installing requirements + RPC Node"
+    step "Installing requirements + RPC node (gyds-explorer node-setup.sh)"
     NONINTERACTIVE="$NONINTERACTIVE" bash "$REQ_SCRIPT" --no-docker
-    run_script "install-rpcnode.sh"
+    run_node_setup "rpc"
     ;;
 
-  bootnode)
-    step "Installing requirements + Bootnode"
+  boost)
+    step "Installing requirements + Boost node (gyds-explorer node-setup.sh)"
     NONINTERACTIVE="$NONINTERACTIVE" bash "$REQ_SCRIPT" --no-docker
-    if [[ "$BOOTNODE_PENDING" == "1" ]]; then
-      warn "Bootnode is waiting for GYDS_GENESIS_HASH. Add it in Admin → Server Config or .env,"
-      warn "then rerun: sudo bash \"$SCRIPT_DIR/install.sh\" --bootnode"
-    else
-      run_script "install-bootnode.sh"
-    fi
+    run_node_setup "boost"
     ;;
 
   genesis)
-    step "Installing requirements + Genesis Node"
+    step "Installing requirements + MAIN (genesis) node (gyds-explorer node-setup.sh)"
     NONINTERACTIVE="$NONINTERACTIVE" bash "$REQ_SCRIPT"
-    run_script "install-genesis.sh"
+    run_node_setup "genesis"
     ;;
 
-  # ── 4. Standard stack ───────────────────────────────────────────────────────
+  # ── 4. Full stack ───────────────────────────────────────────────────────────
   all)
-    step "Standard stack — requirements + dashboard + bootnode + full + lite nodes"
-    warn "Validator, genesis, and dedicated RPC nodes are not included; install those separately. This may take 15-30 minutes."
+    step "Full stack — requirements + dashboard + MAIN node (gyds-explorer node-setup.sh)"
+    warn "gyds-explorer node-setup.sh installs ONE node per server. This mode sets up the dashboard and a MAIN node on this server."
+    warn "Install full, lite, rpc, boost, or validator nodes on other servers with option 3. See INSTALL_MODES_GUIDE.md."
 
     if [[ "$NONINTERACTIVE" != "1" ]]; then
       read -rp "Continue? (y/N) " -n 1 _all_ok; echo
@@ -497,16 +423,8 @@ case "$MODE" in
       exit 1
     fi
 
-    info "3/3 — Standard node bundle (bootnode + full + lite)"
-    ALL_NODES_SCRIPT=$(find_script "install-all-nodes.sh")
-    if [[ -z "$ALL_NODES_SCRIPT" ]]; then
-      err "install-all-nodes.sh was not found; the dashboard is installed, but node installation did not run."
-      exit 1
-    fi
-    if ! NONINTERACTIVE=1 bash "$ALL_NODES_SCRIPT" --all; then
-      err "Some node roles were skipped or failed. Other selected roles were attempted; check the node installer output and logs."
-      exit 1
-    fi
+    info "3/3 — MAIN node via gyds-explorer node-setup.sh"
+    run_node_setup "genesis"
     ;;
 
   # ── 5. Redeploy / update ────────────────────────────────────────────────────
@@ -526,8 +444,7 @@ esac
 export -n FOUNDER_PASSWORD ADMIN_PASSWORD SESSION_SECRET PG_PASS WALLET_ENCRYPTION_KEY PGADMIN_PASSWORD 2>/dev/null || true
 
 # Register services installed on this host in the dashboard database.
-# The all/lite installers perform this after installing their user/system units.
-if [[ "$MODE" != "requirements" && "$MODE" != "all" && "$MODE" != "litenode" ]]; then
+if [[ "$MODE" != "requirements" && "$MODE" != "dashboard" && "$MODE" != "redeploy" ]]; then
   REGISTER_SCRIPT=$(find_script "register-local-nodes.sh" || true)
   if [[ -n "$REGISTER_SCRIPT" ]]; then
     APP_DIR="${APP_DIR:-/var/www/gydschain}" bash "$REGISTER_SCRIPT" || \
@@ -542,11 +459,19 @@ if [[ "$MODE" == "requirements" ]]; then
   echo "  sudo bash \"$SCRIPT_DIR/install.sh\" --dashboard"
 else
   log "Installation complete — $(date '+%Y-%m-%d %H:%M:%S')"
+  case "$MODE" in
+    fullnode|litenode|validator|rpc|boost|genesis|all)
+      info "Nodes were installed with gyds-explorer node-setup.sh: ${GYDS_NODE_SETUP_REPO:-https://github.com/hc172808/gyds-explorer.git}"
+      info "Check the node: sudo systemctl status gyds-node --no-pager | sudo gyds-status"
+      info "Full mode and node connection guide: ${SCRIPT_DIR}/INSTALL_MODES_GUIDE.md"
+      ;;
+  esac
   if [[ "$MODE" == "dashboard" || "$MODE" == "all" ]]; then
-    info "Nodes can be installed now or later from Admin → Node Installer, or by rerunning:"
-    echo "  sudo bash \"$SCRIPT_DIR/install.sh\" --fullnode   # also --litenode --validator --rpc --bootnode --genesis"
+    info "Add or install more nodes now or later from Admin → Node Installer, or on each node server with:"
+    echo "  sudo bash \"$SCRIPT_DIR/install.sh\" --fullnode   # also --litenode --validator --rpc --boost --genesis"
+    info "Note: gyds-explorer node-setup.sh sets up ONE node per server; use option 3 on each node server."
     if [[ -n "${GYDS_NODE_SCRIPTS_URL:-}" ]]; then
-      info "Node scripts source: $GYDS_NODE_SCRIPTS_URL (editable later in Admin → Server Config)"
+      info "Node scripts source: $GYDS_NODE_SCRIPTS_URL (dashboard Node Installer; editable later in Admin → Server Config)"
     fi
   fi
 fi
