@@ -1,5 +1,16 @@
 # Task roadmap
 
+## Independent blockchain transformation — current request
+
+- [x] Read the master brief, inspect the full GitHub source snapshot and local node/deployment paths, and probe both public RPCs read-only.
+- [x] Save owner-confirmed network identities: testnet 198281, production 198282; preserve production data and keys.
+- [x] Create AUDIT_REPORT.md and proposed ARCHITECTURE.md; record evidence, risks and all 17 ordered stages in todo.md.
+- [x] Correct the existing compiler errors without changing network behavior; fresh build entry is clean.
+- [ ] Complete remote infrastructure audit; waits for sanitized origin-service, Nginx, Cloudflare and ledger evidence from the operator.
+- [ ] Implement isolated testnet; waits for a validated client release, authorized-validator protocol, verified testnet allocations/hosts, and the preceding audit gate. No fake validators or production initialization.
+- [ ] Resolve current installer regressions before testnet deployment; audit found 4 failures in the existing 41-test suite.
+- [ ] Production migration; waits for all critical testnet acceptance results and explicit owner approval.
+
 ## Sign-in and account creation
 
 - [x] Restore the local account API and reproduce sign-in and registration failures.

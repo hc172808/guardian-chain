@@ -11,6 +11,33 @@
 - Update this file after each completed development task.
 - When resuming development, read this file and continue from the first unfinished task.
 
+## Independent blockchain transformation — 2027-01-01
+
+This section is the current master-brief workstream. Older completion labels elsewhere are historical and are not proof of real PoS/EVM acceptance. Old proposals for simulated validators or bridging must not be used as evidence for this migration.
+
+| Stage / task | Status | Files affected | Dependencies | Test/evidence results | Remaining work |
+| --- | --- | --- | --- | --- | --- |
+| 1. Audit existing project | Source audit complete; remote audit blocked | AUDIT_REPORT.md; all node/contract/install paths reviewed | Operator origin-service/configuration and read-only ledger evidence | Full GitHub snapshot at 888b358; 121 Go files; both RPCs HTTP 502/non-JSON; installer 37/41 pass | Inspect actual services, origin routing, balances/reserves and secret exposure privately |
+| 2. Design independent architecture | Proposed, not deployed | ARCHITECTURE.md | Stage 1 remote findings; ownership/supply reconciliation | Compatible Cosmos EVM/SDK/CometBFT documentation consulted; owner confirms testnet 198281 / production 198282 | Validate admission policy, release matrix, host resources and economics |
+| 3. Select execution and consensus clients | Pending | Future pinned source/version manifest and build tooling | Stages 1–2 | No client installed or compatibility suite run | Select reproducible compatible versions, license and security checks; do not combine arbitrary Geth with CometBFT |
+| 4. Generate fresh genesis | Blocked | Future genesis.json, GENESIS.md | Stage 3; verified testnet keys/allocations; supply reconciliation | No new genesis or block-zero hash fabricated | Validate allocations, denomination, forks, validators, consensus ID; calculate real client genesis hash |
+| 5. Configure independent P2P | Pending | Future network configuration, NETWORK.md | Stages 3–4 | Legacy sender/handshake/sync stubs documented | Real discovery, peers, genesis binding, propagation and public full-node sync |
+| 6. Configure genuine PoS validators | Pending | Future client authorization/module configuration, VALIDATORS.md | Stages 3–5; independently held validator keys | Legacy timer consensus and signature bypass documented; two equal validators cannot tolerate one offline | Implement admission, bonded stake, quorum, slashing, rotation and four-validator failure acceptance |
+| 7. Node installation/synchronization | Blocked | Future role-specific installers and update/start/stop/backup tooling | Stages 3–6; installer regressions | Existing option 4 is dashboard + MAIN Clique node, not new PoS testnet; 4 existing regression failures | Dedicated testnet-only boot/validator/full/archive/RPC services; safe preflight and recovery tests |
+| 8. Independent RPC/WebSocket | Pending | Future RPC.md and proxy configuration | Stages 4–7; healthy origins | rpc.netlifegy.com and boost.netlifegy.com both HTTP 502 on eth_chainId | Verify chain/genesis/finality, full method matrix, signed submit, WS and private admin separation |
+| 9. Connect wallets | Pending | src/config/network.ts; wallet flows; future WALLET.md | Stage 8 | Existing chain IDs inspected; no new-chain wallet acceptance run | Test add/switch, signed transactions, nonce/replay protection and explorer links |
+| 10. Native GYDS integration | Blocked | Future TOKENOMICS.md; canonical allocation manifest; affected server/UI configs | Stages 4/9; reconcile 1B vs current 3B source values | Conflicting genesis/UI/database supply paths recorded; no balances changed | Exact integer native balances/gas, capped issuance/reward policy and owned recipients |
+| 11. Deploy GYD stablecoin | Blocked | Reviewed collateral contracts; deployment manifests | Stages 9–10; real reserve evidence and contract tests | Owner-mintable UserStablecoin is not proof of multi-collateral backing | Valuation/redemption/loss handling, emergency controls, reserve proof and testnet deployment |
+| 12. Integrate GYDSwap | Pending | Existing AMM contracts, app configs and deployment manifests | Stages 9–11 | Factory/router/pair/farm/WGYDS source preserved; no new deployment claimed | Test real liquidity/swaps; optional external assets isolated and verified |
+| 13. Integrate explorer | Pending | Existing explorer; future indexer configuration | Stages 8–12 | Existing screens and API paths inspected, not new-chain verified | Finalized block/receipt/log ingestion, backfill/reorg handling and balance reconciliation |
+| 14. Security testing | Pending | Future SECURITY.md and protocol/contract regression suites | Stages 3–13 | Signature/RPC/secret/authorization blockers documented | Admission bypass, replay, double-sign, reserve, API exposure and independent reviews |
+| 15. Testnet acceptance | Blocked | Future TESTING.md and real evidence logs | Stage 14; isolated hosts and real client | No fake or real testnet acceptance claimed | All master-brief tests incl. recovery, WS, GYD, swap and external-chain independence |
+| 16. Production deployment preparation | Blocked | Existing DEPLOYMENT.md to extend; future MIGRATION.md | Stage 15 critical tests green | Production data/services unchanged | Snapshot/reconciliation, backups, ownership, operator signoff and application rollback |
+| 17. Controlled production migration | Blocked; no approval | Production-specific manifests/services and application switch | Stage 16 + explicit owner approval | Not attempted | Controlled cutover; preserve old history; never silently reset finalized state |
+| Compiler corrections found during audit | Complete | OperationsOverview.tsx; PositionDetails.tsx; indexer-db-health/index.ts | Existing build errors | Fresh build OK at 2027-01-01T03:49:23Z | No production runtime/deployment claim; fixes preserve access controls |
+
+Resume at stage 1's remote-evidence gate, then stage 2 validation. Do not skip directly to production or label a legacy timer/Clique node genuine PoS. The new testnet requires its own keys, genesis, directories and credentials even though testnet chain ID stays 198281.
+
 ## ✅ Completed
 
 ### Oracle Data

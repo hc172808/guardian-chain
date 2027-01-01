@@ -100,7 +100,7 @@ export function OperationsOverview() {
               <SelectItem value="90">Last 90 days</SelectItem>
             </SelectContent>
           </Select>
-          <Button variant="outline" size="sm" onClick={() => load()} disabled={loading}>
+          <Button variant="outline" size="sm" onClick={() => load(days)} disabled={loading}>
             <RefreshCw className={`h-4 w-4 mr-1 ${loading ? 'animate-spin' : ''}`} /> Refresh
           </Button>
         </div>

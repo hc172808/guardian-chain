@@ -8,6 +8,7 @@ interface PositionDetailsProps {
     kind?: string;
     symbol?: string;
     status?: string;
+    createdAt?: string;
     amount?: number;
     question?: string;
     side?: string;
