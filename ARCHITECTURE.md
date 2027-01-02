@@ -17,9 +17,9 @@ Regular users can hold and transfer native GYDS and pay GYDS gas. Optional spons
 
 ## Compatible execution and consensus
 
-Recommended candidate: a pinned sovereign Cosmos EVM application based on the `evmd` reference architecture, with its supported Cosmos SDK and CometBFT versions. Cosmos EVM embeds EVM execution using geth as a library and supplies the ABCI application integration. Do not connect an arbitrary standalone Geth daemon to CometBFT or present Clique as PoS.
+Testnet evaluation candidate: Cosmos EVM `v0.8.0` and its `evmd` reference application, with the matching Cosmos SDK `v0.55.2` and CometBFT `v0.40.1` dependency set. See `CLIENT_SELECTION.md` for the verified commit, full matrix and unfinished gates. Cosmos EVM embeds EVM execution using geth as a library and supplies the ABCI application integration. Do not connect an arbitrary standalone Geth daemon to CometBFT or present Clique as PoS.
 
-Before adopting a release: confirm source/license/version matrix, reproducible Go build, binary checksums, supported fork/EIP configuration, JSON-RPC/WS behavior and critical upstream security fixes. No client version is claimed selected or installed yet.
+Before promoting this candidate beyond evaluation: complete a reproducible Go build, record binary checksums, test the supported fork/EIP configuration and JSON-RPC/WS behavior, and review critical upstream security fixes. The candidate is pinned but not built, installed or accepted.
 
 Module responsibilities:
 

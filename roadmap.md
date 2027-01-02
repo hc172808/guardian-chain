@@ -7,8 +7,9 @@
 - [x] Create AUDIT_REPORT.md and proposed ARCHITECTURE.md; record evidence, risks and all 17 ordered stages in todo.md.
 - [x] Correct the existing compiler errors without changing network behavior; fresh build entry is clean.
 - [ ] Complete remote infrastructure audit; waits for sanitized origin-service, Nginx, Cloudflare and ledger evidence from the operator.
-- [ ] Implement isolated testnet; waits for a validated client release, authorized-validator protocol, verified testnet allocations/hosts, and the preceding audit gate. No fake validators or production initialization.
-- [ ] Resolve current installer regressions before testnet deployment; audit found 4 failures in the existing 41-test suite.
+- [x] Pin the isolated-testnet client candidate: Cosmos EVM v0.8.0 with its tagged SDK/CometBFT dependency set; no build, deployment or production approval claimed.
+- [ ] Implement isolated testnet; waits for a validated client build, authorized-validator protocol, verified testnet allocations/hosts, and the preceding audit gate. No fake validators or production initialization.
+- [x] Resolve current installer regressions before testnet deployment; isolated fixtures no longer inherit real credentials or require prohibited Git initialization. All 41 installer tests and 268 script checks pass; ShellCheck remains unavailable.
 - [ ] Production migration; waits for all critical testnet acceptance results and explicit owner approval.
 
 ## Sign-in and account creation

@@ -47,7 +47,19 @@ class InstallerTests(unittest.TestCase):
         (bootnode_source / "cmd/bootnode").mkdir(parents=True)
         (bootnode_source / "go.mod").write_text("module chaincore\n")
         (bootnode_source / "cmd/bootnode/main.go").write_text("package main\n")
-        self.env = {**os.environ, "NONINTERACTIVE": "1", "EVENTS": str(self.events)}
+        # The credential helper deliberately gives exported values precedence.
+        # Remove real installer credentials from this isolated fixture so tests
+        # exercise generated/file values deterministically and never use secrets.
+        credential_env = {
+            "FOUNDER_USERNAME", "FOUNDER_PASSWORD",
+            "ADMIN_USERNAME", "ADMIN_PASSWORD", "SESSION_SECRET",
+            "PG_USER", "PG_DBNAME", "PG_PASS",
+            "PGADMIN_EMAIL", "PGADMIN_PASSWORD", "WALLET_ENCRYPTION_KEY",
+            "GYDS_CREDENTIALS_FILE", "APP_DIR", "DOMAIN",
+        }
+        self.env = {key: value for key, value in os.environ.items()
+                    if key not in credential_env}
+        self.env.update({"NONINTERACTIVE": "1", "EVENTS": str(self.events)})
         # Prevent an installed command from bypassing our redeploy fixture.
         self.bin = self.root / "bin"
         self.bin.mkdir()
@@ -423,7 +435,7 @@ class InstallerTests(unittest.TestCase):
             creds.unlink(missing_ok=True)
             result = subprocess.run(
                 [shutil.which("bash"), "-c", command, "creds-test", str(helper), str(creds)],
-                capture_output=True, text=True, timeout=10,
+                env=self.env, capture_output=True, text=True, timeout=10,
             )
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(result.stdout.split(), ["24", "24", "64", "32", "20"])

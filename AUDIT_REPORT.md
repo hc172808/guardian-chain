@@ -81,9 +81,9 @@ Resolve supply and recipient ownership in a new canonical testnet manifest befor
 
 Git tracks `.env`, `.env1` and `gyds-config.env`. `.env1` contains nonempty session-secret, treasury-private-key and founder/admin-password assignments; authenticity was not checked and values were not printed. Review privately, rotate any real exposed credentials, and remove live secret material through an explicit credential cleanup. Merely changing a template does not remove historical exposure. No secrets were exported in this report.
 
-### Operational: current safe tests are not all green
+### Operational: installer test fixtures corrected
 
-Current `python3 scripts/test-install.py`: 41 tests, 37 pass, 4 fail. Three failures show generated founder/admin passwords at length 48 where the test contract expects 24. One shows existing deployed founder credentials were not reused. This request did not alter installer behavior or weaken these tests. The previous conversation's 21-test result does not describe this checkout.
+The original audit run had 37 of 41 installer tests passing. The four failures came from test fixtures inheriting real exported credential settings, not from credential-generation behavior. Update 2027-01-02: the fixtures now remove inherited credentials, and the node-wrapper test uses a stub clone instead of prohibited temporary Git repository creation. `python3 scripts/test-install.py` now passes 41/41 and `bash scripts/test-scripts.sh` reports 268 passed, 0 failed; ShellCheck is unavailable and remains the only warning. No installer production behavior was weakened and no server installation was performed.
 
 The existing build log initially reported three compiler issues (driver import, Operations refresh argument, position opening-date type). Minimal corrections in those files produced a fresh `build OK` entry at 2027-01-01T03:49:23Z. No production runtime success follows from compilation alone.
 

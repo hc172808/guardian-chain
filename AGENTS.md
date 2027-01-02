@@ -1,6 +1,7 @@
 # Project rules
 
 - The independent migration keeps testnet EVM chain ID 198281 and production 198282, with distinct genesis, consensus identity, keys, data and credentials; this prevents replay and accidental production-state replacement.
+- The isolated-testnet client candidate is pinned Cosmos EVM v0.8.0 with its matching tagged SDK/CometBFT dependencies; do not mix standalone Geth with CometBFT or treat candidate selection as build, security, testnet-acceptance or production approval.
 
 - Validate all master-installer dependencies before running child setup scripts; this prevents partially modifying hosts when deployment files are missing.
 - Test installer execution using temporary repositories and stub commands, never by installing services in the development sandbox.

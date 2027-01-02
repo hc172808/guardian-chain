@@ -144,16 +144,18 @@ class NodeSetupWrapperTests(unittest.TestCase):
         )
         (repo / "node-setup.sh").chmod(0o755)
         (repo / "scripts/node-setup-helpers.sh").write_text("# helper\n")
-        git = shutil.which("git")
-        self.assertIsNotNone(git)
-        for cmd in (
-            [git, "init", "-q"],
-            [git, "config", "user.email", "test@example.invalid"],
-            [git, "config", "user.name", "Test"],
-            [git, "add", "."],
-            [git, "commit", "-q", "-m", "fixture"],
-        ):
-            subprocess.run(cmd, cwd=repo, check=True, capture_output=True, text=True)
+        # Stub only the clone operation. The sandbox Git policy forbids creating
+        # repositories, and this test targets wrapper behavior rather than Git.
+        fake_bin = self.root / "fake-bin"
+        fake_bin.mkdir()
+        fake_git = fake_bin / "git"
+        fake_git.write_text(
+            "#!/usr/bin/env bash\n"
+            "set -euo pipefail\n"
+            "[[ \"${1:-}\" == \"clone\" ]] || exit 1\n"
+            "cp -R \"${@: -2:1}\" \"${@: -1}\"\n"
+        )
+        fake_git.chmod(0o755)
         env_out = self.root / "clone-env.txt"
         stdin_out = self.root / "clone-stdin.txt"
         ran = self.root / "clone-ran.txt"
@@ -163,6 +165,7 @@ class NodeSetupWrapperTests(unittest.TestCase):
             env={
                 "GYDS_NODE_SETUP_SCRIPT": "",
                 "GYDS_NODE_SETUP_REPO": str(repo),
+                "PATH": f"{fake_bin}:{os.environ.get('PATH', '')}",
                 "GYDS_MAIN_NODE_IP": "10.0.0.2",
                 "GYDS_GENESIS_FILE": str(genesis),
                 "GYDS_PUBLIC_RPC": "yes",
